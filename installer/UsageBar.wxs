@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer: a per-user MSI (no administrator rights). It puts UsageBar.exe in %LOCALAPPDATA%\Programs\UsageBar, adds a Start
+     menu shortcut and an entry under Installed apps, and starts the bar. Built by tools/publish.ps1 with WiX 5 (a dotnet tool).
+     Settings in %LOCALAPPDATA%\UsageBar are left alone on uninstall. Never change UpgradeCode: it is how a new version finds the old one. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Usage Bar" Manufacturer="Hussein Shukri" Version="$(var.Version)" UpgradeCode="58D56B0C-BAA2-4168-B83C-1E2278A43E1E" Scope="perUser" Language="1033">
+    <SummaryInformation Description="Usage Bar $(var.Version): your remaining Claude and Codex usage on a screen edge" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Usage Bar is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/HusseinShukri/usage-bar" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!-- The folder is remembered: an update or uninstall of a copy installed with INSTALLFOLDER=<somewhere else> must work on that
+         folder. Without this the uninstall removed UsageBar.exe from the default folder instead (seen in a test: it deleted another copy). -->
+    <Property Id="INSTALLFOLDER">
+      <RegistrySearch Id="FindInstallFolder" Root="HKCU" Key="Software\UsageBar" Name="InstallFolder" Type="raw" />
+    </Property>
+
+    <!-- A running bar is asked to close before its file is replaced or removed (and ended if it does not), so nothing asks for a restart. -->
+    <util:CloseApplication Id="CloseBar" Target="UsageBar.exe" CloseMessage="yes" RebootPrompt="no" TerminateProcess="0" Timeout="4" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="UsageBar" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Usage Bar">
+      <Component Id="App" Directory="INSTALLFOLDER" Guid="53F1DF63-5EBB-4112-9E51-B40671E3C71E">
+        <File Id="UsageBarExe" Source="$(var.Exe)" Name="UsageBar.exe" />
+        <File Id="LicenseTxt" Source="$(var.License)" Name="LICENSE.txt" />
+        <!-- a per-user component is tracked by a registry value, not by its file -->
+        <RegistryValue Root="HKCU" Key="Software\UsageBar" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Usage Bar" Description="Remaining Claude and Codex usage on a screen edge"
+                  Target="[INSTALLFOLDER]UsageBar.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      </Component>
+    </Feature>
+
+    <!-- After installing or updating: start the bar. -->
+    <CustomAction Id="StartBar" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]UsageBar.exe&quot;" Execute="immediate" Return="asyncNoWait" />
+    <!-- On uninstall (not on an update): take away the "Start at login" entry the app may have written, without a console window. -->
+    <SetProperty Id="WixQuietExecCmdLine" Value="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v UsageBar /f" Before="RemoveAutostart" Sequence="execute" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="RemoveAutostart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAutostart" After="InstallFinalize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StartBar" After="InstallFinalize" Condition="NOT REMOVE AND NOT NOSTART" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

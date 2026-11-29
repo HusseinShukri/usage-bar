@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+dist/
+.wix/
+
+# Local data when USAGEBAR_DIR points into the checkout
+settings.json
+cache.json
+history.json
+crash.log
+/.claude/.credentials.json
+/.codex/auth.json

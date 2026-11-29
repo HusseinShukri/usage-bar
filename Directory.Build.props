@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <!-- Build output is outside the source tree, grouped by checkout folder name. -->
+    <ArtifactsPath>$(LOCALAPPDATA)\Dev\UsageBar\$([System.IO.Path]::GetFileName($(MSBuildThisFileDirectory.TrimEnd('\'))))</ArtifactsPath>
+    <Version>0.2.2</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- NativeAOT embeds the runtime. Pin a patched version rather than relying on the SDK default. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+  </PropertyGroup>
+</Project>

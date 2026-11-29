@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UsageBar/UsageBar.csproj" />
+    <Project Path="src/UsageBar.Core/UsageBar.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/UsageBar.Core.Tests/UsageBar.Core.Tests.csproj" />
+  </Folder>
+</Solution>

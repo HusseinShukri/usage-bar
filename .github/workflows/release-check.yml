@@ -1,0 +1,182 @@
+# Verify release downloads on fresh Windows runners without a Claude or Codex login.
+# Test checksums, portable startup, MSI install/uninstall, and upgrade when a previous MSI exists.
+name: Release check
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check
+        required: true
+        default: v0.2.2
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm is Windows 11 on an ARM processor: the x64 exe runs there through Windows' emulation
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Download the release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dl | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir dl
+          Get-ChildItem dl | Format-Table Name, Length
+          (Get-CimInstance Win32_OperatingSystem).Caption
+      - name: Check the SHA256 of each file
+        shell: pwsh
+        run: |
+          foreach ($sum in Get-ChildItem dl -Filter *.sha256) {
+            $want, $name = (Get-Content $sum.FullName -Raw).Trim() -split '\s+', 2
+            $have = (Get-FileHash (Join-Path dl $name) -Algorithm SHA256).Hash
+            if ($have -ne $want) { throw "${name}: SHA256 is $have, the release says $want" }
+            "$name ok"
+          }
+      - name: The exe runs without .NET and without any login
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # no dotnet on the PATH and DOTNET_ROOT pointing nowhere: a native exe must not look for a runtime
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:DOTNET_ROOT = 'C:\nowhere'; $env:DOTNET_ROOT_X64 = 'C:\nowhere'
+          if (Get-Command dotnet -ErrorAction SilentlyContinue) { throw 'dotnet is still on the PATH' }
+          if ((Test-Path "$HOME\.claude\.credentials.json") -or (Test-Path "$HOME\.codex\auth.json")) { throw 'this machine has a login; the test expects none' }
+          Expand-Archive (Get-ChildItem dl -Filter *.zip).FullName -DestinationPath app
+          $exe = (Resolve-Path app\UsageBar.exe).Path
+          New-Item -ItemType Directory -Force shots, data | Out-Null
+          foreach ($variant in 'limits', 'toplimits', 'panel', 'customize') {
+            $prefix = "$PWD\shots\Usage Bar $variant"
+            $p = Start-Process $exe -ArgumentList '--snapshot', "`"$prefix`"", $variant, '1.25' -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "snapshot $variant exited with $($p.ExitCode)" }
+            $states = if ($variant -in 'panel', 'customize') { $variant } else { 'collapsed', 'expanded' }
+            foreach ($state in $states) {
+              if ((Get-Item -LiteralPath "$prefix-$state.png").Length -le 2000) { throw "empty $variant $state image" }
+            }
+          }
+          # the real app, with its own data folder and nobody signed in: it must start, stay up and write no crash log
+          $env:USAGEBAR_DIR = "$PWD\data"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "the app exited by itself with $($app.ExitCode)" }
+          Add-Type @"
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public class W {
+            delegate bool Each(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+            [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+            [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+            // what the bar looks at to decide whether a fullscreen app is in front (it hides then)
+            public static string Front() { var h = GetForegroundWindow(); var s = new StringBuilder(128); GetClassNameW(h, s, 128); R r; GetWindowRect(h, out r); int st; SHQueryUserNotificationState(out st);
+              return "window in front: " + (h == IntPtr.Zero ? "none" : s + " " + (r.Rt - r.L) + "x" + (r.B - r.T) + " at " + r.L + "," + r.T) + "; notification state " + st; }
+            public struct R { public int L, T, Rt, B; }
+            public static string Screen() { return GetSystemMetrics(0) + "x" + GetSystemMetrics(1); }
+            public static List<string> Of(uint pid) {
+              var list = new List<string>();
+              EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); R r; GetWindowRect(h, out r);
+                list.Add(s + (IsWindowVisible(h) ? " visible " : " hidden ") + (r.Rt - r.L) + "x" + (r.B - r.T) + " at " + r.L + "," + r.T); } return true; }, IntPtr.Zero);
+              return list; } }
+          "@
+          "screen: $([W]::Screen())"
+          $windows = [W]::Of($app.Id); $windows; [W]::Front()
+          if (-not ($windows -match '^UsageBarWindow ')) { throw 'the bar has no window' }
+          if (-not ($windows -match '^UsageBarWindow visible')) {
+            # the bar hides itself while a fullscreen app is in front; the Windows 11 runner has a full-screen shell window there.
+            # With that setting off the bar must be on screen.
+            Stop-Process -Id $app.Id -Force; Start-Sleep 1
+            Set-Content data\settings.json '{"HideInFullscreen": false}'
+            $app = Start-Process $exe -PassThru; Start-Sleep 10
+            $windows = [W]::Of($app.Id); "with 'Hide in fullscreen' off:"; $windows
+            if (-not ($windows -match '^UsageBarWindow visible')) { throw 'the bar window is not on screen' }
+          }
+          "memory in use after 20 s: {0:N1} MB" -f ((Get-Process -Id $app.Id).WorkingSet64 / 1MB)
+          Get-ChildItem data | Format-Table Name, Length
+          if (Test-Path data\crash.log) { Get-Content data\crash.log; throw 'the app wrote a crash log' }
+          Stop-Process -Id $app.Id -Force
+      - name: The installer installs, starts the bar, and uninstalls cleanly
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem dl -Filter *.msi).FullName
+          $dir = "$env:LOCALAPPDATA\Programs\UsageBar"; $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Usage Bar.lnk"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          # what Windows lists under Installed apps for an MSI installed for one user: the Windows Installer's own record of it
+          function Installed { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\*\Products\*\InstallProperties' -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -eq 'Usage Bar' | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion) by $($_.Publisher)" } }
+          # an update: when an earlier release has an installer, install that one first (its bar is left running), then the new one over it
+          $tags = @(gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 30 --json tagName --jq '.[].tagName')
+          $older = $tags | Where-Object { $_ -ne $env:TAG -and [version]($_.TrimStart('v')) -lt [version]($env:TAG.TrimStart('v')) } | Sort-Object { [version]($_.TrimStart('v')) } -Descending
+          foreach ($tag in $older) {
+            gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*.msi' --dir old 2>$null
+            $oldMsi = Get-ChildItem old -Filter *.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $oldMsi) { continue }
+            $p = Start-Process msiexec -ArgumentList '/i', "`"$($oldMsi.FullName)`"", '/qn', '/l*v', "$PWD\install-old.log" -PassThru -Wait
+            if ($p.ExitCode -ne 0) { Get-Content install-old.log -Tail 60; throw "installing $tag exited with $($p.ExitCode)" }
+            Start-Sleep 8
+            "update test: $(Installed) is installed, bar running: $([bool](Get-Process UsageBar -ErrorAction SilentlyContinue))"
+            break
+          }
+          if (-not (Test-Path old\*.msi)) { 'update test: no earlier release has an installer' }
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "$PWD\install.log" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\UsageBar.exe")) { throw 'UsageBar.exe was not installed' }
+          if (-not (Test-Path $link)) { throw 'no Start menu shortcut' }
+          $entry = Installed
+          if (-not $entry) { throw 'no entry under Installed apps' }
+          if (@($entry).Count -ne 1) { $entry; throw 'listed more than once under Installed apps (the old version was not replaced)' }
+          $want = $env:TAG.TrimStart('v')
+          if ($entry -notmatch [regex]::Escape(" $want ")) { throw "installed is '$entry', expected version $want" }
+          "installed: $entry"
+          Start-Sleep 15
+          $bar = Get-Process UsageBar -ErrorAction SilentlyContinue
+          if (-not $bar) { throw 'the installer did not start the bar, or it exited' }
+          if (@($bar).Count -ne 1) { throw "$(@($bar).Count) bars are running" }
+          $running = (Get-Item $bar.Path).VersionInfo.ProductVersion -replace '\+.*', ''
+          if ($running -ne $want) { throw "the running bar is version $running, expected $want" }
+          "the bar is running from $($bar.Path), version $running, on $env:PROCESSOR_ARCHITECTURE"
+          if (Test-Path "$env:LOCALAPPDATA\UsageBar\crash.log") { Get-Content "$env:LOCALAPPDATA\UsageBar\crash.log"; throw 'the installed app wrote a crash log' }
+          # as if "Start at login" had been switched on
+          if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null }
+          Set-ItemProperty $run -Name UsageBar -Value "`"$dir\UsageBar.exe`""
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/l*v', "$PWD\uninstall.log" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall exited with $($p.ExitCode)" }
+          Start-Sleep 3
+          if (Get-Process UsageBar -ErrorAction SilentlyContinue) { throw 'the bar is still running after uninstall' }
+          if (Test-Path "$dir\UsageBar.exe") { throw 'UsageBar.exe is still there after uninstall' }
+          if (Test-Path $link) { throw 'the Start menu shortcut is still there' }
+          if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'UsageBar') { throw 'the Start at login entry is still there' }
+          if (Installed) { throw 'still listed under Installed apps' }
+          "uninstalled cleanly; settings folder kept: $(Test-Path "$env:LOCALAPPDATA\UsageBar")"
+          # installed somewhere else: the uninstall must remove that copy and leave a file in the usual folder alone
+          $other = "$PWD\elsewhere"; New-Item -ItemType Directory -Force $dir | Out-Null; Set-Content "$dir\UsageBar.exe" 'another copy'
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', 'NOSTART=1', "INSTALLFOLDER=`"$other`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "$other\UsageBar.exe")) { throw "install to another folder: exit $($p.ExitCode)" }
+          if ((Get-Content "$dir\UsageBar.exe" -Raw).Trim() -ne 'another copy') { throw 'installing elsewhere touched the usual folder' }
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "uninstall from another folder: exit $($p.ExitCode)" }
+          if (Test-Path "$other\UsageBar.exe") { throw 'the copy in the other folder is still there' }
+          if (-not (Test-Path "$dir\UsageBar.exe")) { throw 'uninstalling the other copy deleted the file in the usual folder' }
+          "another folder: installed there, removed from there, usual folder untouched"
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-check-${{ matrix.os }}
+          path: |
+            shots
+            data
+            *.log
+          if-no-files-found: ignore

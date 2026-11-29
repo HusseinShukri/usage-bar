@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A transparent liquid side bar: plain Win32 layered window drawn with GDI+. No WinUI, one idle process. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>UsageBar</RootNamespace>
+    <ApplicationIcon>..\..\Icon\AppIcon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Platforms>x64</Platforms>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Small memory: no background collector thread and no profile-guided re-compilation. Measured: it lowers idle memory. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the idle heap small; BarWindow.Tidy collects after animations settle. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\PreviewWave.jpg;Assets\PositionTiles.png" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.0" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UsageBar.Core\UsageBar.Core.csproj" />
+  </ItemGroup>
+</Project>

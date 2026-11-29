@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Usage data, parsing, settings, formatting. No UI, so tests run without the app. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>UsageBar.Core</RootNamespace>
+  </PropertyGroup>
+</Project>
