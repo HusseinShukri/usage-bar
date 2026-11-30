@@ -76,6 +76,8 @@ Usage Bar is read-only. It is worth knowing exactly what it touches:
 
 ## If something goes wrong
 
+[Report a bug or suggest a feature](https://github.com/HusseinShukri/usage-bar/issues/new/choose). For problems using the bar with a keyboard or assistive software, see [Accessibility](ACCESSIBILITY.md). If private data could be exposed, [report it privately](SECURITY.md) instead.
+
 Unexpected errors are written to `%LOCALAPPDATA%\UsageBar\crash.log` with the time, app version, error message and stack trace. A failed paint or timer tick is logged without closing the bar. If you report a problem, review the log for personal file paths before sharing the relevant entry. Never attach your CLI login files.
 
 ## Resource use

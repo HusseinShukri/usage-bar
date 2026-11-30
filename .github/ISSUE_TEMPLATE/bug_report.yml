@@ -1,0 +1,25 @@
+name: Report a bug
+description: Report a wrong usage reading, a display or accessibility problem, or an installation error.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Don't paste tokens, CLI login files, account IDs, or full logs. If you think private data was exposed, [report it privately instead](https://github.com/HusseinShukri/usage-bar/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong reading, name the provider and limit. For a display or accessibility problem, name the control or part of the bar.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What were you doing when it happened?
+      description: List the shortest steps you know. If it only happened once, say so. No screenshot is required.
+  - type: input
+    id: environment
+    attributes:
+      label: Usage Bar version and Windows setup
+      description: Include what you know about the version, installer or portable ZIP, and Windows version. For display bugs, monitor scaling also helps.
