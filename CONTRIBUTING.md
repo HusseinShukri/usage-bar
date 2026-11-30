@@ -15,7 +15,7 @@ You don't need to write C# to help. If the bar shows the wrong limit, tell us wh
    dotnet test UsageBar.slnx -c Release
    ```
 
-   The usage parsing and layout logic are in `src/UsageBar.Core`; their tests are in `tests/UsageBar.Core.Tests`. For a native build, see [Build it yourself](README.md#get-it). The build script installs a local copy; you don't need to run it just to run the tests.
+   The usage parsing and layout logic are in `src/UsageBar.Core`; their tests are in `tests/UsageBar.Core.Tests`. If you change a feed, run its [Claude capture](tests/ClaudeCapture/VERIFY.md) or [Codex process](tests/CodexTransport/README.md) checks on Windows too. For a native build, see [Build it yourself](README.md#get-it). The build script installs a local copy; you don't need to run it just to run the tests.
 3. Open a pull request against `main`. Describe what changes for the person using the bar and what you tested. For a visual change, use demo data for any pictures you share. Don't include CLI login files, tokens, or unredacted logs.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md) in issues and pull requests.

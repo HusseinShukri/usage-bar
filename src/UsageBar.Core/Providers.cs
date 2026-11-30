@@ -217,9 +217,9 @@ public static class ProviderView
         return result;
     }
 
-    /// What the bar holds the moment it starts: the saved numbers, and "Loading" for each provider that has none saved (a first run).
-    public static IReadOnlyList<ProviderUsage> Starting(IReadOnlyList<ProviderUsage> saved) =>
-        [.. saved, .. Known.Where(k => saved.All(s => s.Id != k.Id)).Select(k => ProviderUsage.Empty(k.Id, k.Name, ProviderStatus.Loading))];
+    /// A previous process's numbers are not evidence about the current account.
+    public static IReadOnlyList<ProviderUsage> Starting() =>
+        [.. Known.Select(k => ProviderUsage.Empty(k.Id, k.Name, ProviderStatus.Loading))];
 
     /// The rows to draw: the providers that are switched on, in the user's order, each with the limits chosen for the small view.
     /// A provider with no login on this PC is left out, unless that would leave nothing to show.
@@ -229,13 +229,13 @@ public static class ProviderView
         foreach (var pref in prefs.Where(p => p.Enabled))
         {
             var name = Known.FirstOrDefault(k => k.Id == pref.Id).Name ?? pref.Id;
-            var u = usage.FirstOrDefault(x => x.Id == pref.Id) ?? ProviderUsage.Empty(pref.Id, name, ProviderStatus.NotInstalled);
+            var u = usage.FirstOrDefault(x => x.Id == pref.Id) ?? ProviderUsage.Empty(pref.Id, name, ProviderStatus.Waiting);
             var tints = new Dictionary<string, int>();
             for (var i = 0; i < u.Windows.Count; i++) tints.TryAdd(u.Windows[i].Id, TintOf(pref, u.Id, u.Windows[i].Id, i));
             rows.Add(u with { SmallKeys = SmallKeys(u.Windows, pref.Hidden, pref.Order), HiddenKeys = pref.Hidden, Tints = tints });
         }
-        var signedIn = rows.Where(r => r.Status != ProviderStatus.NotInstalled || r.HasData).ToList();
-        return signedIn.Count > 0 ? signedIn : rows;
+        if (rows.Exists(r => r.HasData)) rows.RemoveAll(r => r.Status == ProviderStatus.NotInstalled && !r.HasData);
+        return rows;
     }
 
     /// Up to three limits for the small view: the ones not hidden (all of them if every one is hidden, so a ring is never empty).

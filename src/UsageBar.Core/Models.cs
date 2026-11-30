@@ -1,7 +1,7 @@
 namespace UsageBar.Core;
 
-/// Loading: just started, with nothing saved from an earlier run and the first answer not in yet. Never written to the cache.
-public enum ProviderStatus { Ok, Stale, SignInNeeded, TokenExpired, Offline, NotInstalled, Loading }
+/// A missing usage report (Waiting) says nothing about whether the CLI is signed in.
+public enum ProviderStatus { Ok, Stale, SignInNeeded, TokenExpired, Offline, NotInstalled, Loading, Waiting, Unavailable }
 
 /// One limit of a provider, for example the 5-hour limit, the weekly limit, a weekly limit for one model, or pay-as-you-go spend.
 /// `Key` is a stable name for the limit ("session", "weekly", "weekly:Opus", "spend") that preferences refer to; the label is only for display.
@@ -15,12 +15,10 @@ public sealed record UsageWindow(string Label, double UsedPercent, DateTimeOffse
     public double Used => Math.Clamp(UsedPercent, 0, 100);
     public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
 
-    /// A window whose reset time has passed has provably reset, so show about 0% used instead of the old number.
-    public UsageWindow AsOf(DateTimeOffset now) =>
-        ResetsAt is { } reset && reset <= now && UsedPercent > 0 ? this with { UsedPercent = 0, ResetsAt = null, Approx = true } : this;
+
 }
 
-public sealed record ProviderUsage(string Id, string Name, IReadOnlyList<UsageWindow> Windows, ProviderStatus Status, DateTimeOffset? FetchedAt, string Message = "", TimeSpan? RetryIn = null)
+public sealed record ProviderUsage(string Id, string Name, IReadOnlyList<UsageWindow> Windows, ProviderStatus Status, DateTimeOffset? FetchedAt, string Message = "")
 {
     public bool HasData => Windows.Count > 0;
 
@@ -71,21 +69,19 @@ public sealed record ProviderUsage(string Id, string Name, IReadOnlyList<UsageWi
         }
     }
 
-    public ProviderUsage AsOf(DateTimeOffset now) => this with { Windows = Windows.Select(w => w.AsOf(now)).ToList() };
+    public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(15), KeepFor = TimeSpan.FromHours(1);
 
-    public static ProviderUsage Empty(string id, string name, ProviderStatus status, string message = "", TimeSpan? retryIn = null) =>
-        new(id, name, [], status, null, message, retryIn);
-
-    /// A failed refresh keeps showing the last good numbers, marked Stale, with the reason kept.
-    public static ProviderUsage Merge(ProviderUsage? previous, ProviderUsage fresh)
+    /// Only a producer can confirm a new window. Never refill a gauge because its countdown ended.
+    public ProviderUsage AsOf(DateTimeOffset now)
     {
-        if (fresh.Status == ProviderStatus.Ok || previous is not { HasData: true }) return fresh;
-        var reason = fresh.Message.Length > 0 ? fresh.Message : fresh.Status switch
-        {
-            ProviderStatus.TokenExpired => "Token expired",
-            ProviderStatus.SignInNeeded => "Sign in again",
-            _ => "Offline",
-        };
-        return previous with { Status = ProviderStatus.Stale, Message = reason, RetryIn = fresh.RetryIn };
+        if (Status is not (ProviderStatus.Ok or ProviderStatus.Stale)) return this;
+        if (FetchedAt is not { } at || at > now || now - at >= KeepFor) return Empty(Id, Name, ProviderStatus.Waiting);
+        var windows = Windows.Any(w => w.ResetsAt <= now) ? Windows.Where(w => w.ResetsAt is null || w.ResetsAt > now).ToList() : Windows;
+        if (windows.Count == 0) return Empty(Id, Name, ProviderStatus.Waiting);
+        var status = now - at >= FreshFor ? ProviderStatus.Stale : Status;
+        return status == Status && ReferenceEquals(windows, Windows) ? this : this with { Windows = windows, Status = status };
     }
+
+    public static ProviderUsage Empty(string id, string name, ProviderStatus status, string message = "") =>
+        new(id, name, [], status, null, message);
 }

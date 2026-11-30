@@ -42,6 +42,8 @@ public static class Format
     public static string NoData(ProviderUsage usage) => usage.Status switch
     {
         ProviderStatus.Loading => "Loading",
+        ProviderStatus.Waiting => "Waiting",
+        ProviderStatus.Unavailable => "No feed",
         ProviderStatus.TokenExpired or ProviderStatus.SignInNeeded => "Sign in",
         ProviderStatus.Offline => usage.Message == "Rate limited" ? "Waiting" : "Offline",
         _ => "-",
@@ -55,6 +57,9 @@ public static class Format
         return usage.Status switch
         {
             ProviderStatus.Ok => ("", ""),
+            ProviderStatus.Waiting => ("Waiting for usage", usage.Id == "claude" ? "Claude Code feed" : "Codex CLI feed"),
+            ProviderStatus.Unavailable => ("Feed unavailable", usage.Id == "claude" ? "Check status line" : "Check Codex CLI"),
+            ProviderStatus.Stale when usage.Message.Length == 0 => ("Last reported", at),
             ProviderStatus.TokenExpired => ("Token expired", Hint(usage)),
             ProviderStatus.SignInNeeded => ("Sign in needed", Hint(usage)),
             ProviderStatus.NotInstalled => ("Not signed in", Hint(usage)),

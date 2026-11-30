@@ -9,37 +9,31 @@ namespace UsageBar;
 
 /// The side bar: one transparent, non-activating, top-most window docked to an edge of a monitor (the right edge of the main one at first),
 /// plus a tray icon (two rings) so usage stays visible when the bar is hidden.
-internal sealed class BarWindow
+internal sealed partial class BarWindow
 {
-    private const nuint TimerRefresh = 1, TimerSpring = 2, TimerHouse = 3, TimerHover = 4, TimerCreds = 5, TimerAlive = 6, TimerCrisp = 7, TimerTrim = 9;
-    private const uint MsgFetched = Native.WM_APP + 1, MsgTray = Native.WM_APP + 2, MsgCreds = Native.WM_APP + 3, MsgReshow = Native.WM_APP + 4;
+    private const nuint TimerRefresh = 1, TimerSpring = 2, TimerHouse = 3, TimerHover = 4, TimerReport = 5, TimerAlive = 6, TimerCrisp = 7, TimerTrim = 9, TimerCodexDue = 10;
+    private const uint MsgFetched = Native.WM_APP + 1, MsgTray = Native.WM_APP + 2, MsgReport = Native.WM_APP + 3, MsgReshow = Native.WM_APP + 4;
     private const string ClassName = "UsageBarWindow";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    /// USAGEBAR_DIR redirects settings and cache: test copies must never touch the real ones.
+    /// USAGEBAR_DIR redirects settings and usage reports: test copies must never touch the real ones.
     internal static readonly string Dir = Environment.GetEnvironmentVariable("USAGEBAR_DIR") is { Length: > 0 } custom
         ? custom : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UsageBar");
-    private static readonly string SettingsPath = Path.Combine(Dir, "settings.json"), CachePath = Path.Combine(Dir, "cache.json"), HistoryPath = Path.Combine(Dir, "history.json");
+    private static readonly string SettingsPath = Path.Combine(Dir, "settings.json");
 
     private readonly bool _demo;
     private readonly WndProc _proc;
-    private readonly UsageService _service = UsageService.CreateDefault();
-    private readonly object _lock = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly List<FileSystemWatcher> _watchers = [];
-    private UsageHistory _history = new();
     private BarSettings _settings = new();
     private IReadOnlyList<ProviderUsage> _usage = [];
-    private IReadOnlyList<ProviderUsage>? _pending;
     private Dictionary<string, string> _forecasts = [];
     private nint _hwnd, _trayIcon;
     private uint _taskbarCreated;
     private SettingsPanel _panel = null!;   // the settings window
     private SettingsModel _model = null!;
     private DateTimeOffset _updateAsked;    // when a newer release was last looked for
-    private string? _updateFound;
     private readonly HoverTracker _hover = new(TimeSpan.FromMilliseconds(350));
-    private bool _refreshing, _dragging, _fullscreenHidden;
+    private bool _dragging, _fullscreenHidden;
     private float _t, _v, _target;          // spring: expansion 0..1, velocity, goal
     private long _lastTick;
     private int _dragStartY; private double _dragStartFraction;
@@ -50,11 +44,10 @@ internal sealed class BarWindow
     {
         _settings = BarSettings.Load(SettingsPath);
         UpdateBlocked();
-        _history = UsageHistory.Load(HistoryPath);
-        var model = _model = new SettingsModel(_settings, IsAutostart, SetAutostart, () => _usage);
+        var model = _model = new SettingsModel(_settings, IsAutostart, SetAutostart, () => _demo ? _usage : _usage.Select(u => u.AsOf(DateTimeOffset.UtcNow)).ToList());
         if (Environment.GetEnvironmentVariable("USAGEBAR_DIR") is { Length: > 0 }) { _updateAsked = DateTimeOffset.MaxValue; model.Update = Environment.GetEnvironmentVariable("USAGEBAR_UPDATE"); }   // a test copy never asks GitHub
         _panel = new SettingsPanel(model, ApplySetting, (Graphics g, Area box, float scale, out Area bar) => PaintPreview(g, box, scale, Rows(DateTimeOffset.Now), _settings, ShownSide, out bar), () => ShownSide);
-        _usage = _demo ? DemoData() : ProviderView.Starting(UsageCache.Load(CachePath));
+        _usage = _demo ? DemoData() : ProviderView.Starting();
         if (_demo) _forecasts = new() { ["claude"] = Format.Forecast(TimeSpan.FromHours(25)) }; else RebuildForecasts();
 
         var wc = new WNDCLASSEXW
@@ -74,10 +67,10 @@ internal sealed class BarWindow
         TrayUpdate(add: true);
         Native.SetTimer(_hwnd, TimerHouse, 2000, 0);
         Native.SetTimer(_hwnd, TimerAlive, 1000, 0);   // safety net: the bar must never stay hidden by accident
-        if (!_demo) { WatchLogins(); ScheduleNext(null); StartRefresh(); }
+        if (!_demo) { WatchReport(); ScheduleNext(); StartRefresh(); }
 
         while (Native.GetMessageW(out var msg, 0, 0, 0) > 0) { Native.TranslateMessage(ref msg); Native.DispatchMessageW(ref msg); }
-        foreach (var watcher in _watchers) watcher.Dispose();
+        CloseFeeds();
         TrayRemove();
     }
 
@@ -88,25 +81,29 @@ internal sealed class BarWindow
         var codex = new ProviderUsage("codex", "Codex", [new UsageWindow("Week", 79, now.AddHours(100))], ProviderStatus.Ok, now);
         return variant switch
         {
-            "rate" => [ProviderUsage.Merge(claude, ProviderUsage.Empty("claude", "Claude", ProviderStatus.Offline, "Rate limited")), codex],
-            "expired" => [ProviderUsage.Merge(claude, ProviderUsage.Empty("claude", "Claude", ProviderStatus.TokenExpired, "Token expired")), ProviderUsage.Empty("codex", "Codex", ProviderStatus.TokenExpired, "Token expired")],
+            "rate" => [claude with { Status = ProviderStatus.Stale, Message = "Rate limited" }, codex],
+            "expired" => [claude with { Status = ProviderStatus.Stale, Message = "Token expired" }, ProviderUsage.Empty("codex", "Codex", ProviderStatus.TokenExpired, "Token expired")],
             "low" => [claude with { Windows = [new UsageWindow("5h", 93, now.AddMinutes(48)), new UsageWindow("Week", 48, now.AddHours(40))] }, codex],
             // more limits per provider, and one provider alone (for layout checks)
             "limits" => [claude with { FetchedAt = now, Windows = [.. claude.Windows, new UsageWindow("Fable", 91, now.AddHours(40), false, "weekly:fable")] }, codex with { Windows = [new UsageWindow("5h", 40, now.AddHours(3)), .. codex.Windows] }],
             "worst" => [claude with { FetchedAt = now, Windows = [new UsageWindow("5h", 0, now.AddHours(2), true), new UsageWindow("Review", 0, now.AddHours(40), true, "review:weekly"), new UsageWindow("Sonnet", 100, now.AddHours(40), false, "weekly:sonnet")] }, codex],
             "lowlimits" => [claude with { FetchedAt = now, Windows = [new UsageWindow("5h", 93, now.AddMinutes(48)), new UsageWindow("Week", 48, now.AddHours(40)), new UsageWindow("Fable", 30, now.AddHours(40), false, "weekly:fable")] }, codex with { Windows = [new UsageWindow("Week", 96, now.AddHours(100))] }],
             "three1" => [claude with { FetchedAt = now, Windows = [.. claude.Windows, new UsageWindow("Fable", 31, now.AddHours(40), false, "weekly:fable")] }, codex],
-            "solo" => [claude with { FetchedAt = now }],
+            "solo" => [claude with { FetchedAt = now }, ProviderUsage.Empty("codex", "Codex", ProviderStatus.NotInstalled)],
 
             // a first run, nothing saved: before the first answer, with both logins expired, and with Claude refusing the first request
-            "starting" => [.. ProviderView.Starting([])],
+            "starting" => [.. ProviderView.Starting()],
             "firstexpired" => [ProviderUsage.Empty("claude", "Claude", ProviderStatus.TokenExpired, "Token expired"), ProviderUsage.Empty("codex", "Codex", ProviderStatus.TokenExpired, "Token expired")],
             "firstlimited" => [ProviderUsage.Empty("claude", "Claude", ProviderStatus.Offline, "Rate limited"), codex],
             // the 5-hour limit has just reset: nothing used, and no countdown until it is used again
             "fresh" => [claude with { FetchedAt = now, Windows = [new UsageWindow("5h", 0, null), new UsageWindow("Week", 76, now.AddHours(69)), new UsageWindow("Fable", 29, now.AddHours(69), false, "weekly:fable")] }, codex],
+            "waiting" => [ProviderUsage.Empty("claude", "Claude", ProviderStatus.Waiting), ProviderUsage.Empty("codex", "Codex", ProviderStatus.NotInstalled)],
+            "nofeed" => [claude, ProviderUsage.Empty("codex", "Codex", ProviderStatus.Unavailable)],
+            "feedstale" => [claude with { Status = ProviderStatus.Stale }, codex],
+            "zeroleft" => [ProviderUsage.Empty("claude", "Claude", ProviderStatus.Waiting), codex with { Windows = [new("5h", 100, now.AddHours(2))] }],
             "nologin" => [ProviderUsage.Empty("claude", "Claude", ProviderStatus.NotInstalled), ProviderUsage.Empty("codex", "Codex", ProviderStatus.NotInstalled)],
             "onelogin" => [claude with { FetchedAt = now }, ProviderUsage.Empty("codex", "Codex", ProviderStatus.NotInstalled)],
-            "solo3" => [claude with { FetchedAt = now, Windows = [.. claude.Windows, new UsageWindow("Fable", 91, now.AddHours(40), false, "weekly:fable")] }],
+            "solo3" => [claude with { FetchedAt = now, Windows = [.. claude.Windows, new UsageWindow("Fable", 91, now.AddHours(40), false, "weekly:fable")] }, ProviderUsage.Empty("codex", "Codex", ProviderStatus.NotInstalled)],
             _ => [claude with { FetchedAt = now }, codex],
         };
     }
@@ -334,7 +331,7 @@ internal sealed class BarWindow
             case Native.WM_MOUSEMOVE: OnMouseMove(lparam); return 0;
             case Native.WM_LBUTTONDOWN: OnLeftDown(lparam); return 0;
             case Native.WM_LBUTTONUP: OnLeftUp(lparam); return 0;
-            case Native.WM_LBUTTONDBLCLK: if (ActionAt(lparam) == Painter.BarAction.None) StartRefresh(manual: true); return 0;
+            case Native.WM_LBUTTONDBLCLK: if (ActionAt(lparam) == Painter.BarAction.None) StartRefresh(); return 0;
             case Native.WM_CAPTURECHANGED: _actionDown = Painter.BarAction.None; break;
             case Native.WM_RBUTTONUP: OpenPanel(fromTray: false); return 0;
             case Native.WM_TIMER: OnTimer(wparam); return 0;
@@ -342,9 +339,9 @@ internal sealed class BarWindow
             case MsgReshow: Reshow(); return 0;
             case MsgFetched: OnFetched(); return 0;
             case MsgTray: OnTray((uint)(lparam & 0xFFFF)); return 0;
-            case MsgCreds: Native.SetTimer(hwnd, TimerCreds, 3000, 0); return 0;   // debounce: the CLI writes the file in bursts
+            case MsgReport: Native.SetTimer(hwnd, TimerReport, 200, 0); return 0;
             case Native.WM_DISPLAYCHANGE or Native.WM_DPICHANGED or Native.WM_SETTINGCHANGE: if (!_dragging) UpdateBlocked(); KeepDropOnScreen(); Render(); TrayUpdate(); return 0;
-            case Native.WM_POWERBROADCAST when wparam is 0x12 or 0x7: // resumed from sleep: the network needs a moment
+            case Native.WM_POWERBROADCAST when !_demo && wparam is 0x12 or 0x7: // resumed from sleep: the network needs a moment
                 Native.SetTimer(hwnd, TimerRefresh, 8000, 0); return 1;
             case Native.WM_DESTROY: _panel.Destroy(); Native.PostQuitMessage(0); return 0;
         }
@@ -382,7 +379,7 @@ internal sealed class BarWindow
             _actionDown = Painter.BarAction.None; Native.ReleaseCapture();
             if (action == ActionAt(lparam))
             {
-                if (action == Painter.BarAction.Refresh) StartRefresh(manual: true);
+                if (action == Painter.BarAction.Refresh) StartRefresh();
                 else OpenPanel(fromTray: false);
             }
             return;
@@ -428,7 +425,7 @@ internal sealed class BarWindow
             case TimerSpring: Step(); break;
             case TimerDrop: DropTick(); break;
             case TimerHover: OnHoverTick(); break;
-            case TimerRefresh: StartRefresh(); break;
+            case TimerRefresh: ScheduleNext(); StartRefresh(); break; // restore the configured interval after a short wake-up timer
             case TimerHouse: Housekeeping(); break;
             case TimerCrisp:
                 Native.KillTimer(_hwnd, TimerCrisp);
@@ -441,10 +438,8 @@ internal sealed class BarWindow
                 if (_panel.IsOpen) Native.SetTimer(_hwnd, TimerTrim, 5000, 0); else { FreeSurface(); TrimMemory(); }
                 break;
             case TimerAlive: if (ShouldBeShown() && !Native.IsWindowVisible(_hwnd)) Reshow(); break;
-            case TimerCreds:
-                Native.KillTimer(_hwnd, TimerCreds);
-                if (_usage.Any(u => u.Status != ProviderStatus.Ok)) StartRefresh();   // a CLI renewed its login: recover at once
-                break;
+            case TimerReport: Native.KillTimer(_hwnd, TimerReport); ReadClaude(); break;
+            case TimerCodexDue: Native.KillTimer(_hwnd, TimerCodexDue); ReadCodex(); break;
         }
     }
 
@@ -539,52 +534,6 @@ internal sealed class BarWindow
 
     // ---- data -------------------------------------------------------------------------------------------------------
 
-    private void StartRefresh(bool manual = false)
-    {
-        if (_demo) return;
-        if (_refreshing) return;
-        _refreshing = true;
-        Task.Run(async () =>
-        {
-            try { var result = await _service.FetchAllAsync(force: manual).ConfigureAwait(false); lock (_lock) _pending = result; }
-            catch (Exception) { /* a failed poll keeps the old numbers; the next tick tries again */ }
-            // once a day, with a poll: is a newer release out? (one small request to GitHub; see UpdateCheck)
-            try
-            {
-                if (_updateAsked != DateTimeOffset.MaxValue && DateTimeOffset.Now - _updateAsked >= UpdateCheck.Every)
-                {
-                    _updateAsked = DateTimeOffset.Now;
-                    var newer = await UpdateCheck.CheckAsync(new HttpUsageClient(), Program.Version).ConfigureAwait(false);
-                    lock (_lock) _updateFound = newer;
-                }
-            }
-            catch (Exception) { /* no answer: nothing is offered */ }
-            finally { _refreshing = false; Native.PostMessageW(_hwnd, MsgFetched, 0, 0); }
-        });
-    }
-
-    private void OnFetched()
-    {
-        IReadOnlyList<ProviderUsage>? fresh;
-        lock (_lock) { fresh = _pending; _pending = null; _model.Update = _updateFound ?? _model.Update; }
-        if (fresh is null) { ScheduleNext(UsageService.DefaultRetry); return; }   // the poll itself broke: try again in a minute, not after the whole interval
-        _usage = fresh.Select(f => ProviderUsage.Merge(_usage.FirstOrDefault(o => o.Id == f.Id), f)).ToList();
-        UsageCache.Save(CachePath, _usage);
-        _history.Add(_usage, DateTimeOffset.Now); _history.Save(HistoryPath);
-        RebuildForecasts();
-        ScheduleNext(_usage.Select(u => u.RetryIn).Where(r => r is not null).Min());
-        TrayUpdate();
-        Render();
-    }
-
-    /// Next poll: the chosen interval, or sooner when a provider asked us to retry after a short wait.
-    private void ScheduleNext(TimeSpan? retry)
-    {
-        var next = TimeSpan.FromMinutes(_settings.IntervalMinutes);
-        if (retry is { } r && r < next) next = r < UsageService.MinRetry ? UsageService.MinRetry : r;
-        Native.SetTimer(_hwnd, TimerRefresh, (uint)next.TotalMilliseconds, 0);
-    }
-
     /// What is drawn everywhere (bar, drop, tray icon, tooltip, forecast): the providers the user switched on, in their order, each with
     /// the limits chosen for the small view.
     /// Kept for up to a second: an animation asks for it several times a frame, and building it each time made about 4 KB of
@@ -593,7 +542,7 @@ internal sealed class BarWindow
     {
         var tick = Environment.TickCount64;
         if (_rows is null || !ReferenceEquals(_rowsOf, _usage) || tick - _rowsAt >= 1000)
-        { _rows = ProviderView.Select(_usage.Select(u => u.AsOf(now)).ToList(), _settings.Providers); _rowsOf = _usage; _rowsAt = tick; }
+        { _rows = ProviderView.Select(_demo ? _usage : _usage.Select(u => u.AsOf(now)).ToList(), _settings.Providers); _rowsOf = _usage; _rowsAt = tick; }
         return _rows;
     }
     private IReadOnlyList<ProviderUsage>? _rows; private IReadOnlyList<ProviderUsage>? _rowsOf; private long _rowsAt;
@@ -603,32 +552,18 @@ internal sealed class BarWindow
     {
         var now = DateTimeOffset.Now; var result = new Dictionary<string, string>();
         if (_settings.ShowForecast)
-            foreach (var u in Rows(now).Where(u => u.Status == ProviderStatus.Ok && u.Primary is not null))
+            foreach (var u in Rows(now).Where(u => u.Id == "codex" && u.Status == ProviderStatus.Ok && u.Primary is not null))
             {
                 var p = u.Primary!;
-                if (Forecast.TimeToLimit(_history.Samples(u.Id, p.Label), now, p.ResetsAt) is { } eta)
+                if (Forecast.TimeToLimit(_history.Samples(p.Id), now, p.ResetsAt) is { } eta)
                     result[u.Id] = Format.Forecast(eta);
             }
         _forecasts = result;
     }
 
-    private void WatchLogins()
-    {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        foreach (var (dir, file) in new[] { (Path.Combine(home, ".claude"), ".credentials.json"), (Path.Combine(home, ".codex"), "auth.json") })
-        {
-            if (!Directory.Exists(dir)) continue;
-            var watcher = new FileSystemWatcher(dir, file) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName };
-            FileSystemEventHandler changed = (_, _) => Native.PostMessageW(_hwnd, MsgCreds, 0, 0);
-            watcher.Changed += changed; watcher.Created += changed;
-            watcher.Renamed += (_, _) => Native.PostMessageW(_hwnd, MsgCreds, 0, 0);
-            watcher.EnableRaisingEvents = true;
-            _watchers.Add(watcher);
-        }
-    }
-
     private void Housekeeping()
     {
+        if (DateTimeOffset.UtcNow >= _nextMeterChange) RefreshReadings();
         // A fullscreen game or presentation hides the bar (the tray rings stay). Otherwise keep the bar above the taskbar.
         KeepDropOnScreen();
         if (!_dragging && UpdateBlocked()) Render();   // the taskbar moved: use the assigned side again if it is free, a fallback if not
@@ -1124,18 +1059,19 @@ internal sealed class BarWindow
             case "show": TrayUpdate(); Render(); break;
             case "idle": _detail = false; if (_target > 0) SetTarget(OpenTarget); Render(); ApplyAlwaysOpen(); break;
             case "position": if (_settings.LockSide) { StopFloating(); Render(); } break;
-            case "interval": ScheduleNext(null); break;
+            case "interval": ScheduleNext(); break;
             case "ontop": ApplyTopmost(); break;
             case "forecast": RebuildForecasts(); Render(); break;
             case "fullscreen": Housekeeping(); break;
             case "colors": TrayUpdate(); Render(); break;
             case var _ when id.StartsWith("outline"): Render(); break;      // the line round the body: on, off, or another colour
-            case "refresh": StartRefresh(manual: true); return;
+            case "refresh": StartRefresh(); return;
             case "update": Native.ShellExecuteW(0, "open", UpdateCheck.PageUrl, null, null, 1); return;
             case "side": StopFloating(); UpdateBlocked(); Render(); break;      // the bar was dragged to another edge in the preview
             case "reset": StopFloating(); _settings.TopFraction = 0.5; _settings.Side = Side.Right; _settings.ScreenX = _settings.ScreenY = null; UpdateBlocked(); Render(); break;      // the main monitor, right edge, middle
             case "exit": Save(); Native.DestroyWindow(_hwnd); return;
-            case var _ when id.StartsWith("prov:") || id.StartsWith("limit:") || id.StartsWith("pick:") || id is "under" or "place" or "order": RebuildForecasts(); TrayUpdate(); Render(); break;
+            case var _ when id.StartsWith("prov:"): ProviderChanged(id[5..]); RebuildForecasts(); TrayUpdate(); Render(); break;
+            case var _ when id.StartsWith("limit:") || id.StartsWith("pick:") || id is "under" or "place" or "order": RebuildForecasts(); TrayUpdate(); Render(); break;
         }
         Save();
     }

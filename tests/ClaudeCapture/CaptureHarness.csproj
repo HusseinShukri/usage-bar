@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StartupObject>CaptureHarness</StartupObject>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CaptureSource Condition="'$(CaptureSource)' == ''">../../src/UsageBar/ClaudeCapture.cs</CaptureSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="CaptureHarness.cs" />
+    <Compile Include="../../src/UsageBar.Core/Models.cs" Link="Models.cs" />
+    <Compile Include="../../src/UsageBar.Core/Parsers.cs" Link="Parsers.cs" />
+    <Compile Include="../../src/UsageBar.Core/ClaudeFeed.cs" Link="ClaudeFeed.cs" />
+    <Compile Include="$(CaptureSource)" Link="ClaudeCapture.cs" />
+  </ItemGroup>
+</Project>

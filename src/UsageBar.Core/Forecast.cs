@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace UsageBar.Core;
 
 public readonly record struct Sample(DateTimeOffset At, double Used);
@@ -30,43 +28,30 @@ public static class Forecast
     }
 }
 
-/// Recent samples per provider window, kept on disk so the pace survives a restart.
+/// Forecasts use only this process's observations for the same identified Codex account.
 public sealed class UsageHistory
 {
-    private static readonly TimeSpan Keep = TimeSpan.FromHours(8), MinGap = TimeSpan.FromMinutes(4);
-    private readonly Dictionary<string, List<Sample>> _data = [];
+    private string? _scope;
+    private readonly Dictionary<string, (DateTimeOffset? Reset, List<Sample> Samples)> _data = [];
 
-    public static string Key(string provider, string window) => provider + "/" + window;
+    public IReadOnlyList<Sample> Samples(string window) => _data.TryGetValue(window, out var series) ? series.Samples : [];
 
-    public IReadOnlyList<Sample> Samples(string provider, string window) =>
-        _data.TryGetValue(Key(provider, window), out var list) ? list : [];
+    public void Clear() { _scope = null; _data.Clear(); }
 
-    public void Add(IEnumerable<ProviderUsage> usage, DateTimeOffset now)
+    public void Observe(ProviderUsage usage, string? scope)
     {
-        foreach (var u in usage.Where(u => u.Status == ProviderStatus.Ok))
-            foreach (var w in u.Windows)
-            {
-                var list = _data.TryGetValue(Key(u.Id, w.Label), out var l) ? l : _data[Key(u.Id, w.Label)] = [];
-                if (list.Count == 0 || now - list[^1].At >= MinGap || w.Used < list[^1].Used) list.Add(new Sample(now, w.Used));
-                list.RemoveAll(s => now - s.At > Keep);
-            }
-    }
-
-    public void Save(string path)
-    {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, JsonSerializer.Serialize(_data, HistoryJson.Default.DictionaryStringListSample)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    public static UsageHistory Load(string path)
-    {
-        var history = new UsageHistory();
-        try
+        if (usage.Id != "codex") return;
+        if (usage.Status != ProviderStatus.Ok || usage.FetchedAt is not { } at || !usage.HasData || string.IsNullOrEmpty(scope)) { Clear(); return; }
+        if (scope != _scope) { Clear(); _scope = scope; }
+        foreach (var key in _data.Keys.Where(k => !usage.Windows.Any(w => w.Id == k)).ToArray()) _data.Remove(key);
+        foreach (var w in usage.Windows)
         {
-            var data = JsonSerializer.Deserialize(File.ReadAllText(path), HistoryJson.Default.DictionaryStringListSample);
-            if (data is not null) foreach (var (k, v) in data) history._data[k] = v;
+            if (!_data.TryGetValue(w.Id, out var series) || series.Reset != w.ResetsAt) _data[w.Id] = series = (w.ResetsAt, []);
+            var samples = series.Samples;
+            if (samples.Count > 0 && at <= samples[^1].At) continue;
+            samples.RemoveAll(s => at - s.At > Forecast.Lookback);
+            if (samples.Count > 0 && w.Used < samples[^1].Used) samples.Clear();
+            if (samples.Count == 0 || at - samples[^1].At >= TimeSpan.FromMinutes(4)) samples.Add(new(at, w.Used));
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
-        return history;
     }
 }

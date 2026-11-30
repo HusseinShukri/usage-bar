@@ -8,6 +8,9 @@ dist/
 settings.json
 cache.json
 history.json
+claude-usage.json
+claude-usage.lock
+claude-usage.tmp
 crash.log
 /.claude/.credentials.json
 /.codex/auth.json

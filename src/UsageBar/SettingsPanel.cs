@@ -284,6 +284,8 @@ internal sealed class SettingsPanel
     }
 
     /// After a click the list of providers and limits may have changed: lay the panel out again, keep it on the screen, and redraw.
+    public void RefreshReadings() { if (IsOpen) Relayout(); }
+
     private void Relayout()
     {
         (_controls, _height) = Layout();

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>CodexTransportHarness</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <TransportDirectory Condition="'$(TransportDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\src\UsageBar</TransportDirectory>
+    <DefineConstants Condition="'$(InjectedLaunchFailure)' == 'true'">$(DefineConstants);LAUNCH_FAULT_TEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../src/UsageBar.Core/Models.cs;../../src/UsageBar.Core/Parsers.cs" />
+    <Compile Include="$(TransportDirectory)/CodexUsage.cs" />
+    <Compile Include="$(TransportDirectory)/OwnedCliProcess.cs" />
+  </ItemGroup>
+</Project>

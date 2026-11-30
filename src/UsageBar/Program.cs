@@ -10,6 +10,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // Capture can run beside the bar: it neither takes the UI mutex nor logs its input.
+        if (args.Contains("--claude-statusline")) { Environment.ExitCode = args is ["--claude-statusline"] ? ClaudeCapture.Run(BarWindow.Dir) : 2; return; }
         // Anything nobody caught is written down before the app closes, so a crash can be reported.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) Log("unhandled, the app closed", x); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log("background task", e.Exception); e.SetObserved(); };
