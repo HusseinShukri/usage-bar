@@ -11,6 +11,8 @@ A small liquid bar on the edge of your Windows screen that shows how much of you
 This development build reads quota reports from the CLIs you connect. Usage Bar needs no password or token. Hover to see enabled limits and their reset times; move away and the bar drains back into the edge.
 
 > **Status: early release for Windows.** The installer and portable executable are unsigned. Usage Bar is independent of Anthropic and OpenAI. The CLI feed change described here is not in the published v0.2.2 downloads.
+>
+> **macOS and Linux:** This branch includes a [package build script](tools/package-unix.py) and a [setup and testing guide](packaging/unix/UNIX-SETUP.md). The port is still being tested and is not part of the Windows release.
 
 ## What you get
 

@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Usage Bar for macOS and Linux: the Windows bar's drawing ported to SkiaSharp, in an Avalonia window.
+       The Windows app (src/UsageBar) does not use this project. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>UsageBar</AssemblyName>
+    <RootNamespace>UsageBar.Desktop</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- As on Windows: no background collector thread and no profile-guided recompilation, for a small idle footprint. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifiers>osx-arm64;osx-x64;linux-x64;linux-arm64;win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Avalonia.BuildServices is pulled in transitively and runs a build-time telemetry collector: keep it out entirely. -->
+    <PackageReference Include="Avalonia.BuildServices" Version="[12.0.0]" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Desktop" Version="[12.2.0]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.2.0]" />
+    <PackageReference Include="SkiaSharp" Version="[3.119.4]" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\Icon\AppIcon.ico" LogicalName="AppIcon.ico" />
+    <EmbeddedResource Include="../UsageBar/Assets/PositionTiles.png" LogicalName="UsageBar.Assets.PositionTiles.png" />
+    <EmbeddedResource Include="../UsageBar/Assets/PreviewWave.jpg" LogicalName="UsageBar.Assets.PreviewWave.jpg" />
+    <InternalsVisibleTo Include="UsageBar.Desktop.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UsageBar.Core\UsageBar.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -2,6 +2,7 @@ bin/
 obj/
 *.user
 dist/
+artifacts/
 .wix/
 
 # Local data when USAGEBAR_DIR points into the checkout
