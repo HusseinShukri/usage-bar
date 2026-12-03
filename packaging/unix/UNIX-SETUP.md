@@ -60,6 +60,12 @@ just quarantine; stop and obtain a trustworthy replacement rather than forcing i
 app, stop and contact the administrator. Do not remove quarantine attributes or disable security protections as a workaround.
 Native Gatekeeper, permission prompts and focus behavior were not verified here.
 
+macOS can run a downloaded copy from a temporary read-only folder ("App Translocation") until that copy is moved in Finder.
+The bar works from there, but the temporary path is gone after a restart, so **Start at login** and **Copy Claude
+status-line setup** name the installed copy instead: `~/Applications/UsageBar.app`, then `/Applications/UsageBar.app`. If
+neither exists (the app was opened from the unpacked folder without installing), the Claude setup entry is greyed out and
+Start at login stays off: run `sh install.sh`, then open the installed copy. This was not verified on a Mac.
+
 ### Linux: X11 or XWayland desktop
 
 Extract the exact chosen filename, then enter its extracted folder (replace `<version>` and choose only one architecture):
@@ -177,11 +183,13 @@ reads Claude's login and never edits Claude's settings; you add one line yoursel
 
 ```sh
 #!/bin/bash
-tee >('/path/to/UsageBar' --claude-statusline --dir '/path/to/data' >/dev/null 2>&1) | "$HOME/.claude/my-existing-line.sh"
+tee >('/path/to/UsageBar' --claude-statusline --dir '/path/to/data' >/dev/null 2>&1; cat >/dev/null) | "$HOME/.claude/my-existing-line.sh"
 ```
 
 Use the program and `--dir` paths from the copied setup and your old command on the right, make the script executable
-(`chmod +x`) and point `statusLine.command` at it.
+(`chmod +x`) and point `statusLine.command` at it. Keep the trailing `; cat >/dev/null`: it drains the capture branch
+if Usage Bar exits early or cannot start, so `tee` can still deliver the complete input to your existing renderer. This
+uses Bash process substitution and works without GNU-only `tee` options (including macOS's `tee`).
 
 Claude Code sends its limits after it has talked to the service in a session. Until then the bar says **Waiting for
 usage**, not zero. Only the capture time, the percentages and the reset times are kept, in
@@ -205,6 +213,8 @@ show).
 
 - **Cannot open on macOS:** use the per-app Apple review section above only if you choose and accept the risk. Stop on
   malware/revocation, a damaged copy, or organizational-policy blocks. There is no security-bypass command in these scripts.
+- **Copy Claude status-line setup is greyed out, or Start at login will not switch on (macOS):** the bar is running from a
+  temporary folder and found no installed copy. Quit it, run `sh install.sh` and open `~/Applications/UsageBar.app`.
 - **Black rectangle / bad edge placement:** after quitting Usage Bar, try **Usage Bar (window)** on Linux, or run the installed
   executable with `--window` on macOS/Linux. This is an ordinary-window fallback for transparency/placement problems only.
   On Linux it still requires X11/XWayland, `DISPLAY` and native libraries; it is not a headless or native Wayland mode.

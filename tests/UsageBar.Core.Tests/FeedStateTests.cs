@@ -35,6 +35,24 @@ public class FeedStateTests
         Assert.Equal(["Waiting for usage", "Not signed in"], rows.Select(r => Format.Status(r).Headline));
     }
 
+    [Fact]
+    public void A_forecast_does_not_use_observations_from_after_the_current_clock_time() =>
+        Assert.Null(Forecast.TimeToLimit([new(At, 10), new(At.AddMinutes(20), 30)], At.AddMinutes(5), At.AddHours(5)));
+
+    [Fact]
+    public void Clock_rollback_discards_future_history_and_records_the_new_observation()
+    {
+        var h = new UsageHistory();
+        var reset = At.AddHours(5);
+        ProviderUsage Snapshot(int minute, double used) => Reading("codex", used, At.AddMinutes(minute)) with { Windows = [new("5h", used, reset)] };
+        h.Observe(Snapshot(0, 10), "A");
+        h.Observe(Snapshot(20, 30), "A");
+        h.Observe(Snapshot(5, 60), "A");
+        Assert.Equal(new Sample(At.AddMinutes(5), 60), Assert.Single(h.Samples("session")));
+        h.Observe(Snapshot(5, 61), "A");
+        Assert.Equal(60, Assert.Single(h.Samples("session")).Used);
+    }
+
     [Fact] public void Anonymous_Claude_reports_do_not_join_different_accounts_in_a_forecast()
     {
         var h = new UsageHistory();

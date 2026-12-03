@@ -99,6 +99,25 @@ public sealed class PlatformTests
     }
 
     [Fact]
+    public void Saving_desktop_settings_does_not_modify_the_previous_file()
+    {
+        var dir = Directory.CreateTempSubdirectory("ub-settings-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "desktop.json");
+            new DesktopSettings { CodexPath = "/old/codex" }.Save(path);
+            var original = File.ReadAllText(path);
+            using var before = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            new DesktopSettings { CodexPath = "/new/codex", CodexAuto = true }.Save(path);
+            Assert.Equal("/new/codex", DesktopSettings.Load(path).CodexPath);
+            using var reader = new StreamReader(before);
+            Assert.Equal(original, reader.ReadToEnd());
+            Assert.Single(Directory.GetFiles(dir.FullName));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void A_second_bar_does_not_get_the_lock()
     {
         var dir = Directory.CreateTempSubdirectory("ub-lock-").FullName;
@@ -133,6 +152,39 @@ public sealed class PlatformTests
         Assert.Equal("'/Users/o'\\''neil/Applications/UsageBar.app/Contents/MacOS/UsageBar' --claude-statusline --dir '/Users/o'\\''neil/Library/Application Support/UsageBar'; printf 'Claude Code'",
             line.GetProperty("command").GetString());
     }
+
+    // What macOS reports for a quarantined copy that Finder has not moved: a random read-only folder that is gone after a restart.
+    private const string Translocated = "/private/var/folders/x4/x00kny5x0_5dsnmmxhtw6hc80000gn/T/AppTranslocation/8130B3C3-BA58-491D-8D63-38239988150B/d/UsageBar.app/Contents/MacOS/UsageBar";
+
+    [Fact]
+    public void A_copy_macOS_runs_from_a_temporary_folder_is_recorded_as_the_installed_app()
+    {
+        const string installed = "/Users/u/Applications/UsageBar.app/Contents/MacOS/UsageBar";
+        Assert.Equal(installed, StablePath.Resolve(Translocated, "/Users/u", path => path == installed));
+    }
+
+    [Fact]
+    public void A_temporary_copy_with_no_app_in_the_home_folder_is_recorded_as_the_one_in_Applications()
+    {
+        const string installed = "/Applications/UsageBar.app/Contents/MacOS/UsageBar";
+        Assert.Equal(installed, StablePath.Resolve(Translocated, "/Users/u", path => path == installed));
+    }
+
+    [Fact]
+    public void A_temporary_copy_that_is_installed_nowhere_has_no_path_worth_recording() =>
+        Assert.Null(StablePath.Resolve(Translocated, "/Users/u", _ => false));
+
+    [Fact]
+    public void The_copy_in_the_home_folder_is_preferred_to_the_one_in_Applications() =>
+        Assert.Equal("/Users/u/Applications/UsageBar.app/Contents/MacOS/UsageBar", StablePath.Resolve(Translocated, "/Users/u", _ => true));
+
+    [Theory]
+    [InlineData("/Users/u/Applications/UsageBar.app/Contents/MacOS/UsageBar")]
+    [InlineData("/home/u/.local/opt/usagebar/UsageBar")]
+    [InlineData("/home/u/d/AppTranslocation notes/UsageBar")]
+    [InlineData(null)]
+    public void A_program_that_runs_where_it_is_installed_is_recorded_as_it_is(string? path) =>
+        Assert.Equal(path, StablePath.Resolve(path, "/Users/u", _ => throw new InvalidOperationException("nothing to look up")));
 
     [Fact]
     public void Reopening_the_running_app_requests_the_bar_but_an_ordinary_activation_does_not()

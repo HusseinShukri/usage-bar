@@ -26,7 +26,7 @@ internal sealed class DesktopSettings
         try
         {
             AppPaths.EnsureDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, DesktopJson.Default.DesktopSettings));
+            UsageBar.Core.AtomicFile.WriteText(path, JsonSerializer.Serialize(this, DesktopJson.Default.DesktopSettings));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
@@ -69,7 +69,7 @@ internal static class Autostart
 
     private static string Entry => EntryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"));
 
-    private static string? Expected => Supported && Environment.ProcessPath is { Length: > 0 } exe &&
+    private static string? Expected => Supported && StablePath.Executable is { Length: > 0 } exe &&
         exe.AsSpan().IndexOfAny((char)10, (char)13, (char)0) < 0 ? OperatingSystem.IsMacOS() ? LaunchAgent(exe) : DesktopEntry(exe) : null;
 
     internal static bool IsOn()
@@ -93,8 +93,7 @@ internal static class Autostart
             if (file.Exists || file.LinkTarget is not null || Directory.Exists(entry)) return false;
             if (!on) return true;
             Directory.CreateDirectory(file.DirectoryName!);
-            using var output = new FileStream(entry, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            output.Write(bytes);
+            UsageBar.Core.AtomicFile.WriteText(entry, contents, overwrite: false);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
@@ -172,5 +171,27 @@ internal static class ClaudeSetup
         static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
         var command = Quote(exe) + " --claude-statusline --dir " + Quote(dataDir) + "; printf 'Claude Code'";
         return "\"statusLine\": {\n  \"type\": \"command\",\n  \"command\": " + System.Text.Json.JsonSerializer.Serialize(command) + "\n}";
+    }
+}
+
+/// The program path to write into files that outlive this process: the login entry and the Claude status-line setup.
+/// macOS runs a quarantined copy that Finder has not moved from a random read-only "App Translocation" folder, which is gone after
+/// a restart: an entry naming it would point nowhere. There the installed copy is named instead (~/Applications, then
+/// /Applications), and nothing when there is none.
+internal static class StablePath
+{
+    internal static string? Executable => OperatingSystem.IsMacOS()
+        ? Resolve(Environment.ProcessPath, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), File.Exists)
+        : Environment.ProcessPath;
+
+    internal static string? Resolve(string? processPath, string home, Func<string, bool> exists)
+    {
+        // <random>/AppTranslocation/<id>/d/UsageBar.app/Contents/MacOS/UsageBar
+        var at = processPath?.IndexOf("/AppTranslocation/", StringComparison.Ordinal) ?? -1;
+        var inside = at < 0 ? -1 : processPath!.IndexOf("/d/", at, StringComparison.Ordinal);
+        if (inside < 0) return processPath;
+        foreach (var applications in new[] { home + "/Applications/", "/Applications/" })
+            if (applications + processPath![(inside + 3)..] is var installed && exists(installed)) return installed;
+        return null;
     }
 }

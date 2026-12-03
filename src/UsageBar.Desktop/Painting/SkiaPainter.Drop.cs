@@ -22,6 +22,10 @@ public static unsafe partial class SkiaPainter
     /// drop on a transparent background. Thrown, it stretches along its path and trails a tail; hitting a wall it flattens, sprays
     /// droplets that fall back, and ends as the shape the docked bar starts from. `crisp`: draw at 3x and shrink (as Draw).
     public static void DrawDrop(SKBitmap target, float scale, IReadOnlyList<ProviderUsage> usage, bool showRemaining, Look look, DropState d, bool crisp = false)
+        => DrawDrop(target, scale, usage, showRemaining, look, d, crisp, null);
+
+    // Observe the exact geometry submitted to Skia without replacing the canvas or the production painter.
+    internal static void DrawDrop(SKBitmap target, float scale, IReadOnlyList<ProviderUsage> usage, bool showRemaining, Look look, DropState d, bool crisp, Action<SKRect>? sprayDrawn)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(usage);
@@ -37,7 +41,7 @@ public static unsafe partial class SkiaPainter
                 using (var bmp = new SKBitmap(new SKImageInfo(big, big, SKColorType.Bgra8888, SKAlphaType.Premul)))
                 {
                     _inSupersample = true;
-                    try { DrawDrop(bmp, scale * k, usage, showRemaining, look, d, crisp: false); }
+                    try { DrawDrop(bmp, scale * k, usage, showRemaining, look, d, crisp: false, sprayDrawn); }
                     finally { _inSupersample = false; }
                     Shrink3((uint*)bmp.GetPixels(), big, big, (uint*)target.GetPixels(), px, px);
                 }
@@ -82,13 +86,15 @@ public static unsafe partial class SkiaPainter
                 var st = g.Save(); g.Translate(bead.X, bead.Y); g.RotateDegrees(MathF.Atan2(tg.Y, tg.X) * 180f / MathF.PI);
                 g.DrawOval(R(-a, -b, 2 * a, 2 * b), black);
                 g.RestoreToCount(st);
-                var outward = MathF.Pow(MathF.Sin(MathF.PI * Math.Min(1f, sp / 0.8f)), 0.8f); var shrink = 1f - Smooth(0.5f, 0.85f, sp);
+                var outward = MathF.Pow(Math.Max(0f, MathF.Sin(MathF.PI * Math.Min(1f, sp / 0.8f))), 0.8f); var shrink = 1f - Smooth(0.5f, 0.85f, sp);
                 for (var i = 0; i < SprayAngle.Length; i++)
                 {
                     var th = SprayAngle[i] * MathF.PI / 180f; var dist = r * (1.5f + 1.6f * SprayReach[i]) * outward; var rr = r * SpraySize[i] * shrink;
                     if (rr < 0.4f) continue;
                     var x = wall.X + (n.X * MathF.Cos(th) + tg.X * MathF.Sin(th)) * dist; var y = wall.Y + (n.Y * MathF.Cos(th) + tg.Y * MathF.Sin(th)) * dist;
-                    g.DrawOval(R(x - rr, y - rr, 2 * rr, 2 * rr), black);
+                    var oval = R(x - rr, y - rr, 2 * rr, 2 * rr);
+                    sprayDrawn?.Invoke(oval);
+                    g.DrawOval(oval, black);
                 }
                 contentAlpha = 1f - Smooth(0f, 0.22f, sp);
             }

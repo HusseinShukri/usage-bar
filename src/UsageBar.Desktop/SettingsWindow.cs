@@ -59,7 +59,12 @@ internal sealed class SettingsWindow : Window
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Guard("settings key", Hide); };
         Activated += (_, _) => _activated = true;
         Deactivated += (_, _) => Guard("settings focus", () => { if (_activated) Hide(); });
-        Closing += (_, e) => { if (!_closing) { e.Cancel = true; Hide(); } };   // a window manager's close only hides it
+        ScalingChanged += (_, _) => Guard("settings backing scale", () => { if (IsVisible) Paint(); });
+        Closing += (_, e) =>
+        {
+            if (e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown) { _closing = true; Hide(); return; }
+            if (!_closing) { e.Cancel = true; Hide(); } // an ordinary window-manager close only hides it
+        };
         // Half a second after the last repaint: collect what the repaints left behind. Never while a drag is on.
         _tidy = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
         {
@@ -293,7 +298,9 @@ internal sealed class SettingsWindow : Window
 
     private void Paint(IReadOnlyList<Area>? parts = null)
     {
-        var w = (int)Math.Ceiling(PanelWidth * _scale); var h = (int)Math.Ceiling(_height * _scale);
+        // _scale and _dpiScale describe screen geometry, not the backing store (Retina uses points).
+        var paintScale = (float)(_scale / _dpiScale * RenderScaling);
+        var w = (int)Math.Ceiling(Width * RenderScaling); var h = (int)Math.Ceiling(Height * RenderScaling);
         if (_frame is null || _frame.Width != w || _frame.Height != h)
         {
             _frame?.Dispose(); parts = null;
@@ -301,8 +308,8 @@ internal sealed class SettingsWindow : Window
         }
         using (var g = new SKCanvas(_frame))
         {
-            if (parts is not null) foreach (var p in parts) SkiaPanelPainter.DrawPart(g, _scale, _controls, _height, _model, _hover, _drag, w, h, PanelWidth, _preview, p);
-            else SkiaPanelPainter.Draw(g, _scale, _controls, _height, _model, _hover, _drag, w, h, true, PanelWidth, _preview);
+            if (parts is not null) foreach (var p in parts) SkiaPanelPainter.DrawPart(g, paintScale, _controls, _height, _model, _hover, _drag, w, h, PanelWidth, _preview, p);
+            else SkiaPanelPainter.Draw(g, paintScale, _controls, _height, _model, _hover, _drag, w, h, true, PanelWidth, _preview);
         }
         Present(w, h);
         _paintedAt = Environment.TickCount64;
@@ -311,10 +318,10 @@ internal sealed class SettingsWindow : Window
     private unsafe void Present(int w, int h)
     {
         var size = new PixelSize(w, h);
-        if (_bitmap is null || _bitmap.PixelSize != size || Math.Abs(_bitmap.Dpi.X - 96 * _dpiScale) > 0.01)
+        if (_bitmap is null || _bitmap.PixelSize != size || Math.Abs(_bitmap.Dpi.X - 96 * RenderScaling) > 0.01)
         {
             var old = _bitmap;
-            _bitmap = new WriteableBitmap(size, new Vector(96 * _dpiScale, 96 * _dpiScale), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            _bitmap = new WriteableBitmap(size, new Vector(96 * RenderScaling, 96 * RenderScaling), PixelFormat.Bgra8888, AlphaFormat.Premul);
             _picture.Bitmap = _bitmap;
             old?.Dispose();
         }
@@ -335,7 +342,7 @@ internal sealed class SettingsWindow : Window
         public override void Render(DrawingContext context)
         {
             context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
-            if (Bitmap is { } b) context.DrawImage(b, new Rect(b.Size));
+            if (Bitmap is { } b) context.DrawImage(b, new Rect(b.PixelSize.ToSize(1)), new Rect(b.Size));
         }
     }
 }

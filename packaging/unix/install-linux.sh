@@ -51,6 +51,9 @@ cleanup() {
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 mkdir -p "$HOME/.local/opt" "$HOME/.local/bin" "$data/applications" "$data/icons/hicolor/256x256/apps"
+# Linux Environment.ProcessPath resolves aliases through /proc/self/exe.
+# Keep lexical targets for ownership/link checks, but make Exec match that path.
+physical_opt=$(CDPATH= cd -P -- "$HOME/.local/opt" && pwd -P)
 stage=$(mktemp -d "$HOME/.local/opt/.usagebar-install.XXXXXXXX")
 cp -pR "$here/app/." "$stage/"
 chmod u+x "$stage/UsageBar"
@@ -58,7 +61,7 @@ receipt="$stage/.usagebar-install"
 mkdir "$receipt"
 printf '%s\n' 'usagebar-per-user-linux-v1' > "$receipt/owner"
 # Desktop Entry Exec has two escaping layers; do not interpret $, backticks or % as shell/field codes.
-exec_path=$(printf '%s' "$opt/UsageBar" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g')
+exec_path=$(printf '%s' "$physical_opt/usagebar/UsageBar" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g')
 cat > "$receipt/usagebar.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -95,7 +98,8 @@ if [ -f "$here/usagebar.png" ]; then cp -p "$here/usagebar.png" "$receipt/usageb
 mkdir "$opt" || fail "Cannot reserve install target: $opt"
 made_opt=true
 cp -pR "$stage/." "$opt/"
-ln -s "$opt/UsageBar" "$bin"
+# GNU Linux ln -T refuses a directory that arrived after the preflight check.
+ln -sT "$opt/UsageBar" "$bin"
 made_bin=true
 (set -C; : > "$menu") || fail "Cannot reserve menu entry: $menu"
 made_menu=true

@@ -12,6 +12,7 @@ namespace UsageBar.Desktop;
 internal sealed partial class BarWindow
 {
     private TrayIcon? _tray;
+    private Func<string?> _programPath = static () => StablePath.Executable; // the program the Claude setup names
 
     private sealed record Entry(string Header, Action? Run = null, bool? Checked = null, IReadOnlyList<Entry>? Children = null, bool Enabled = true)
     {
@@ -28,7 +29,8 @@ internal sealed partial class BarWindow
         list.Add(new Entry("Refresh now", Act("refresh", () => StartRefresh(manual: true)), Enabled: !_demo));
         list.Add(Entry.Line);
         list.Add(_demo ? new Entry("Codex: sample data", Enabled: false) : new Entry(CodexExe is { Length: > 0 } exe ? "Codex: " + Shorten(exe) : "Codex: not connected", Children: CodexEntries()));
-        list.Add(new Entry("Copy Claude status-line setup", Act("clipboard", CopyClaudeSetup)));
+        // Greyed out when no program path would still exist after a restart (StablePath): there is nothing worth copying then.
+        list.Add(new Entry("Copy Claude status-line setup", Act("clipboard", CopyClaudeSetup), Enabled: _programPath() is { Length: > 0 }));
         list.Add(Entry.Line);
         if (!_plain) list.Add(_settings.BarVisible ? new Entry("Hide bar", Act("hide", HideBar)) : new Entry("Show bar", Act("show", ShowBar)));
         list.Add(new Entry("Quit Usage Bar", Act("quit", Quit)));
@@ -108,7 +110,7 @@ internal sealed partial class BarWindow
 
     private void CopyClaudeSetup()
     {
-        if (Environment.ProcessPath is not { Length: > 0 } exe || Clipboard is not { } clipboard) return;
+        if (_programPath() is not { Length: > 0 } exe || Clipboard is not { } clipboard) return;
         _ = clipboard.SetTextAsync(ClaudeSetup.StatusLine(exe, AppPaths.Dir));
     }
 

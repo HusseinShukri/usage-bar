@@ -1,7 +1,8 @@
 """Private, synthetic installer checks; never launches Usage Bar or a desktop.
 
-python test_installers.py --scratch <owned-empty-parent> --shell <sh-or-dash>
+python test_installers.py --scratch <owned-empty-parent> --shell <sh-or-dash> [--bash <bash>]
 Only fixtures beneath --scratch are changed. Uses no third-party packages.
+Bash (default: beside --shell) runs the guide's process-substitution wrapper.
 """
 from __future__ import annotations
 
@@ -108,6 +109,76 @@ class Installers(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0, receipt)
         return result
+
+    def test_linux_aliased_opt_receipt_matches_physical_autostart(self):
+        self.fixture("linux")
+        data = self.keep_user_data()
+        physical = self.root / "physical opt"
+        physical.mkdir()
+        (self.home / ".local").mkdir()
+        self.make_link(physical, self.home / ".local/opt")
+        self.run_script("install")
+        # Model Environment.ProcessPath on Linux (/proc/self/exe), not the
+        # lexical HOME alias. Do not copy the receipt as the expected entry.
+        exe = shell_path(physical) + "/usagebar/UsageBar"
+        entry = ('[Desktop Entry]\nType=Application\nName=Usage Bar\n'
+                 'Comment=Claude and Codex usage on the screen edge\n'
+                 f'Exec="{exe}"\nIcon=usagebar\nTerminal=false\n'
+                 'X-GNOME-Autostart-enabled=true\n')
+        agent = self.home / ".config/autostart/usagebar.desktop"
+        agent.parent.mkdir(parents=True, exist_ok=True)
+        agent.write_text(entry, encoding="utf-8", newline="\n")
+        receipt = physical / "usagebar/.usagebar-install/autostart.desktop"
+        self.assertEqual(receipt.read_bytes(), agent.read_bytes())
+        self.run_script("uninstall")
+        self.assertFalse(agent.exists())
+        self.assertFalse((physical / "usagebar").exists())
+        self.assert_user_data(data)
+
+    def test_linux_redundant_home_uses_physical_exec(self):
+        self.fixture("linux")
+        (self.home / "redundant").mkdir()
+        self.env["HOME"] = shell_path(self.home) + "/redundant/../."
+        self.run_script("install")
+        opt = self.home / ".local/opt/usagebar"
+        agent = self.home / ".config/autostart/usagebar.desktop"
+        agent.parent.mkdir(parents=True)
+        entry = (opt / ".usagebar-install/autostart.desktop").read_text(encoding="utf-8")
+        exe = shell_path(self.home) + "/.local/opt/usagebar/UsageBar"
+        self.assertIn(f'Exec="{exe}"\n', entry)
+        agent.write_text(entry, encoding="utf-8", newline="\n")
+        self.run_script("uninstall")
+        self.assertFalse(agent.exists())
+        self.assertFalse(opt.exists())
+        self.assertFalse((self.home / ".local/bin/usagebar").exists())
+
+    def test_documented_statusline_keeps_renderer_input_when_capture_exits(self):
+        self.fixture("linux")
+        bash = OPTIONS.bash or str(Path(OPTIONS.shell).with_name("bash.exe" if os.name == "nt" else "bash"))
+        source = (SCRIPTS / "UNIX-SETUP.md").read_text(encoding="utf-8")
+        wrapper = source.split("#!/bin/bash\n", 1)[1].split("\n```", 1)[0]
+        helper = self.root / "capture-helper"
+        renderer = self.home / ".claude/my-existing-line.sh"
+        renderer.parent.mkdir(parents=True)
+        renderer.write_text('#!/bin/sh\ncat\n', encoding="utf-8", newline="\n")
+        renderer.chmod(0o755)
+        script = self.root / "wrapper.sh"
+        script.write_text(wrapper.replace("/path/to/UsageBar", shell_path(helper))
+                          .replace("/path/to/data", shell_path(self.root / "data")) + "\n",
+                          encoding="utf-8", newline="\n")
+        # Larger than pipe buffers and the helper's 64 KiB input limit.
+        payload = json.dumps({"synthetic": "x" * (1024 * 1024)}).encode()
+        for behavior in (None, "exit 17", "dd bs=1024 count=1 >/dev/null 2>&1; exit 0"):
+            with self.subTest(capture=behavior or "cannot launch"):
+                if behavior is not None:
+                    helper.write_text("#!/bin/sh\n" + behavior + "\n", encoding="utf-8", newline="\n")
+                    helper.chmod(0o755)
+                result = subprocess.run([bash, str(script)], input=payload, env=self.env, cwd=self.root,
+                                        capture_output=True, timeout=20,
+                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(result.stdout), len(payload), "existing renderer input was truncated")
+                self.assertEqual(result.stdout, payload)
 
     def test_linux_existing_target_refused(self):
         self.fixture("linux")
@@ -414,6 +485,21 @@ class Installers(unittest.TestCase):
                 self.assertFalse(list(target.parent.glob(".usagebar-install.*")))
                 self.assertFalse((self.home / ".local/bin/usagebar").exists())
 
+    def test_late_command_directory_collision_is_preserved_and_rolled_back(self):
+        self.fixture("linux")
+        data = self.keep_user_data()
+        command = self.home / ".local/bin/usagebar"
+        self.env["FIXTURE_COLLISION"] = shell_path(command)
+        # Arrive after preflight, exactly when the real link operation runs.
+        self.shim("ln", 'mkdir "$FIXTURE_COLLISION" || exit $?\nexec /usr/bin/ln "$@"')
+        self.run_script("install", expected=1)
+        self.assertTrue(command.is_dir())
+        self.assertEqual(list(command.iterdir()), [], "must not create a link inside the late directory")
+        self.assertFalse((self.home / ".local/opt/usagebar").exists())
+        self.assertFalse(list((self.home / ".local/opt").glob(".usagebar-install.*")))
+        self.assertFalse((self.home / ".local/share/applications/usagebar.desktop").exists())
+        self.assert_user_data(data)
+
     def test_late_menu_collision_is_not_overwritten_or_rolled_back(self):
         self.fixture("linux")
         data = self.keep_user_data()
@@ -431,6 +517,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--shell", required=True)
+    parser.add_argument("--bash", help="Bash for the documented status-line wrapper (default: beside --shell)")
     OPTIONS, rest = parser.parse_known_args()
     scratch = Path(OPTIONS.scratch).resolve()
     scratch.mkdir(parents=True, exist_ok=True)

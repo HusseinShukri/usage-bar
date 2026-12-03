@@ -12,6 +12,9 @@ public class UpdateCheckTests
     [InlineData("""{"tag_name":"v0.2.0"}""", "0.2.1", null)]                         // older
     [InlineData("""{"tag_name":"v0.3.0","draft":true}""", "0.2.1", null)]
     [InlineData("""{"tag_name":"v0.3.0","prerelease":true}""", "0.2.1", null)]
+    [InlineData("""{"tag_name":"v0.3.0-rc.1","prerelease":false}""", "0.2.2", null)]
+    [InlineData("""{"tag_name":"v0.3.0-beta+abc123"}""", "0.2.2", null)]
+    [InlineData("""{"tag_name":"v0.3.0+abc123"}""", "0.2.2", "0.3.0")]
     [InlineData("""{"tag_name":"nightly"}""", "0.2.1", null)]
     [InlineData("""{"message":"Not Found"}""", "0.2.1", null)]                       // a private or missing project
     [InlineData("""[1,2]""", "0.2.1", null)]

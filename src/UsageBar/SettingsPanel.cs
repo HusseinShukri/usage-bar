@@ -140,6 +140,7 @@ internal sealed class SettingsPanel
             case Native.WM_ACTIVATE:
                 if ((wparam & 0xFFFF) == 0) { if (_activated) Hide(); } else _activated = true;
                 return 0;
+            case Native.WM_CLOSE: Hide(); return 0;   // reusable window, just like Escape
             case Native.WM_KEYDOWN: if (wparam == 0x1B) Hide(); return 0;
             case Native.WM_MOUSEMOVE: OnMove(lparam); return 0;
             case Native.WM_LBUTTONDOWN: OnDown(lparam); return 0;

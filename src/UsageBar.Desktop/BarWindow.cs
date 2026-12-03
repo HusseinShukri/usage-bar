@@ -77,7 +77,12 @@ internal sealed partial class BarWindow : Window
         _surface.PointerPressed += (_, e) => Guard("press", () => OnPress(e));
         _surface.PointerReleased += (_, e) => Guard("release", () => OnRelease(e));
         _surface.PointerCaptureLost += (_, _) => Guard("bar capture", CancelPointerGesture);
-        Closing += (_, e) => { if (!_quitting) { e.Cancel = true; HideBar(); } };   // a window manager's close only hides the bar
+        ScalingChanged += (_, _) => Guard("backing scale", () => { if (IsVisible) Render(crisp: true); });
+        Closing += (_, e) =>
+        {
+            if (e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown) { Cleanup(); return; }
+            if (!_quitting) { e.Cancel = true; HideBar(); } // an ordinary window-manager close only hides the bar
+        };
     }
 
     /// Runs one UI callback; an error is written to the crash log and the bar carries on.
@@ -89,7 +94,7 @@ internal sealed partial class BarWindow : Window
 
     internal void Start()
     {
-        Screens.Changed += (_, _) => Guard("screens", () => { _rows = null; KeepDropOnScreen(); Render(); UpdateFullscreen(); });
+        Screens.Changed += (_, _) => Guard("screens", () => { _panel?.Hide(); _rows = null; KeepDropOnScreen(); Render(); UpdateFullscreen(); });
         if (!_plain && OperatingSystem.IsWindows() && TryGetPlatformHandle()?.HandleDescriptor == "HWND")
             Win32Properties.AddWndProcHookCallback(this, ObserveShowWindow);
         CreateTray();
@@ -121,7 +126,7 @@ internal sealed partial class BarWindow : Window
 
     private bool ClickMode => _settings.SlimIdle && _settings.DetailsOnClick;
     private float PeekFor => ClickMode ? PeekT : 1f;
-    private float OpenTarget => ClickMode && !_detail ? PeekT : 1f;
+    private float OpenTarget => ClickMode && !_detail && !_settings.AlwaysOpen ? PeekT : 1f;
 
     private SkiaPainter.Look LookFor(Side side) => new(_settings.OpacityPercent / 100f, _settings.MonoColors, _settings.SlimIdle && !_plain, PeekFor, side,
         _settings.LimitNames, _settings.ShowNumbers, _settings.ColorBlindSafe, _settings.OutlineTint);
@@ -162,7 +167,11 @@ internal sealed partial class BarWindow : Window
             if (!_plain) Position = rect.Position;
         }
         var t = _plain ? 1f : _t;
-        var (w, h, _) = SkiaPainter.Canvas(m, t, look);
+        // Placement and hit tests use screen coordinates; the raster uses the window backing scale.
+        var pixels = PixelSize.FromSize(new Size(rect.Width / home.Scaling, rect.Height / home.Scaling), RenderScaling);
+        var paint = SkiaPainter.Metrics.For((float)(RenderScaling * _settings.SizeFactor), Rows(_time.GetLocalNow()),
+            _settings.LimitNames, _settings.ShowNumbers, _settings.TextPlace, _settings.ShowRemaining, _settings.ColorBlindSafe);
+        var (w, h, _) = SkiaPainter.Canvas(paint, t, look);
         if (_frame is null || _frame.Width != w || _frame.Height != h)
         {
             _frame?.Dispose();
@@ -170,8 +179,8 @@ internal sealed partial class BarWindow : Window
         }
         var now = _time.GetLocalNow();
         var rows = Rows(now);
-        SkiaPainter.Draw(_frame, m, t, _plain ? 0f : _v, rows, _settings.ShowRemaining, now, _forecasts, look, crisp);
-        Blit(rect.Size, Offset(side, rect.Size, w, h), home.Scaling);
+        SkiaPainter.Draw(_frame, paint, t, _plain ? 0f : _v, rows, _settings.ShowRemaining, now, _forecasts, look, crisp);
+        Blit(pixels, Offset(side, pixels, w, h), RenderScaling);
         RememberCountdown(rows, now);
         if (!crisp) { _crispTimer.Stop(); _crispTimer.Start(); _restTimer.Stop(); }
     }
@@ -401,7 +410,7 @@ internal sealed partial class BarWindow : Window
     private void ApplyAlwaysOpen()
     {
         if (_plain) return; // drawn open without storing a different docked preference
-        if (_settings.AlwaysOpen) { _hover.Update(true, DateTimeOffset.Now); SetTarget(OpenTarget); }
+        if (_settings.AlwaysOpen || _panel?.IsOpen == true) { _hover.Update(true, DateTimeOffset.Now); SetTarget(OpenTarget); }
         _hoverTimer.Start();   // the tick opens or closes the bar to match
     }
 
@@ -443,6 +452,15 @@ internal sealed partial class BarWindow : Window
 
     private void Quit()
     {
+        if (_quitting) return;
+        Cleanup();
+        _life.Shutdown();
+    }
+
+    // Also used by framework/OS shutdown: never recursively request lifetime shutdown from Closing.
+    private void Cleanup()
+    {
+        if (_quitting) return;
         _quitting = true;
         _fullscreenMonitor?.Dispose();
         _dropTimer?.Stop();
@@ -451,7 +469,6 @@ internal sealed partial class BarWindow : Window
         Save();
         CloseFeeds();
         _tray?.Dispose();
-        _life.Shutdown();
     }
 
     private void Save() => _settings.Save(AppPaths.SettingsPath);
@@ -468,7 +485,7 @@ internal sealed partial class BarWindow : Window
         public override void Render(DrawingContext context)
         {
             if (Background is not null) context.FillRectangle(Background, new Rect(Bounds.Size));
-            if (Picture is { } picture) context.DrawImage(picture, new Rect(picture.Size));
+            if (Picture is { } picture) context.DrawImage(picture, new Rect(picture.PixelSize.ToSize(1)), new Rect(picture.Size));
         }
     }
 }

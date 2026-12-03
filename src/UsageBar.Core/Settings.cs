@@ -84,7 +84,7 @@ public sealed class BarSettings
     public static BarSettings Load(string path)
     {
         try { return (JsonSerializer.Deserialize(File.ReadAllText(path), SettingsJson.Default.BarSettings) ?? new()).Normalize(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new BarSettings().Normalize(); }
     }
 
     public void Save(string path)
@@ -92,7 +92,7 @@ public sealed class BarSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, SettingsJson.Default.BarSettings));
+            AtomicFile.WriteText(path, JsonSerializer.Serialize(this, SettingsJson.Default.BarSettings));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

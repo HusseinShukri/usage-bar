@@ -13,7 +13,7 @@ public static class Forecast
         // Only the latest run without a drop: a drop means the window reset.
         var start = samples.Count - 1;
         while (start > 0 && samples[start - 1].Used <= samples[start].Used) start--;
-        var run = samples.Skip(start).Where(s => now - s.At <= Lookback).ToList();
+        var run = samples.Skip(start).Where(s => s.At <= now && now - s.At <= Lookback).ToList();
         if (run.Count < 2) return null;
         var first = run[0]; var last = run[^1];
         var span = last.At - first.At;
@@ -48,7 +48,8 @@ public sealed class UsageHistory
         {
             if (!_data.TryGetValue(w.Id, out var series) || series.Reset != w.ResetsAt) _data[w.Id] = series = (w.ResetsAt, []);
             var samples = series.Samples;
-            if (samples.Count > 0 && at <= samples[^1].At) continue;
+            if (samples.Count > 0 && at < samples[^1].At) samples.Clear(); // the wall clock moved backwards
+            if (samples.Count > 0 && at == samples[^1].At) continue;
             samples.RemoveAll(s => at - s.At > Forecast.Lookback);
             if (samples.Count > 0 && w.Used < samples[^1].Used) samples.Clear();
             if (samples.Count == 0 || at - samples[^1].At >= TimeSpan.FromMinutes(4)) samples.Add(new(at, w.Used));

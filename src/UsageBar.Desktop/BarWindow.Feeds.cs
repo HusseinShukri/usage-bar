@@ -81,7 +81,13 @@ internal sealed partial class BarWindow
     private void ReadCodex(bool manual)
     {
         if (_demo || _closed || _quitting || !Enabled("codex")) return;
-        if (!manual && !_desktop.CodexAuto) return;
+        if (!manual && !_desktop.CodexAuto)
+        {
+            // No automatic work is pending: retire only the initial placeholder, never a reading or an active manual run.
+            if (_codexRun is null && _usage.Any(u => u.Id == "codex" && u.Status == ProviderStatus.Loading))
+                SetReading(ProviderUsage.Empty("codex", "Codex", ProviderStatus.Waiting));
+            return;
+        }
         var exe = CodexExe;
         if (string.IsNullOrWhiteSpace(exe)) { SetReading(ProviderUsage.Empty("codex", "Codex", ProviderStatus.Waiting)); return; }
         var now = _clock.ElapsedMilliseconds;

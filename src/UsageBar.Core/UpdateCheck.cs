@@ -23,6 +23,8 @@ public static class UpdateCheck
             if (root.ValueKind != JsonValueKind.Object) return null;
             if (Flag(root, "draft") || Flag(root, "prerelease")) return null;
             if (!root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String) return null;
+            // A tag suffix also identifies a prerelease, even if the GitHub flag was omitted or set incorrectly.
+            if (tag.GetString()?.Split('+')[0].Contains('-') == true) return null;
             return Parse(tag.GetString()) is { } latest && Parse(current) is { } have && latest > have ? latest.ToString(3) : null;
         }
         catch (JsonException) { return null; }

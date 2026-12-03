@@ -75,16 +75,22 @@ internal sealed partial class BarWindow
             _placed = rect;
             Position = rect.Position;
         }
-        if (_frame is null || _frame.Width != px || _frame.Height != px)
+        // Physics and placement stay in screen units; only the picture and crop use backing pixels.
+        var ratio = RenderScaling / on.Scaling;
+        var pixels = PixelSize.FromSize(new Size(px / on.Scaling, px / on.Scaling), RenderScaling);
+        if (_frame is null || _frame.Width != pixels.Width || _frame.Height != pixels.Height)
         {
             _frame?.Dispose();
-            _frame = new SKBitmap(new SKImageInfo(px, px, SKColorType.Bgra8888, SKAlphaType.Premul));
+            _frame = new SKBitmap(new SKImageInfo(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         }
         var state = new SkiaPainter.DropState((float)_drop.Vx, (float)_drop.Vy, _splash, _splashSide, _settings.SlimIdle);
-        SkiaPainter.DrawDrop(_frame, scale, Rows(DateTimeOffset.Now), _settings.ShowRemaining, LookFor(Side.Right), state, crisp);
+        SkiaPainter.DrawDrop(_frame, (float)(scale * ratio), Rows(DateTimeOffset.Now), _settings.ShowRemaining, LookFor(Side.Right), state, crisp);
         // A splash is cut at its monitor's edge: the half beyond it must not show on a neighbouring screen. A carried or flying drop is not.
-        PixelRect? crop = _splash >= 0 ? new PixelRect(on.Bounds.X - rect.X, on.Bounds.Y - rect.Y, on.Bounds.Width, on.Bounds.Height) : null;
-        Blit(rect.Size, default, on.Scaling, crop);
+        PixelRect? crop = _splash >= 0 ? new PixelRect(
+            (int)Math.Ceiling((on.Bounds.X - rect.X) * ratio), (int)Math.Ceiling((on.Bounds.Y - rect.Y) * ratio),
+            (int)Math.Floor((on.Bounds.Right - rect.X) * ratio) - (int)Math.Ceiling((on.Bounds.X - rect.X) * ratio),
+            (int)Math.Floor((on.Bounds.Bottom - rect.Y) * ratio) - (int)Math.Ceiling((on.Bounds.Y - rect.Y) * ratio)) : null;
+        Blit(pixels, default, RenderScaling, crop);
         if (!crisp) { _crispTimer.Stop(); _crispTimer.Start(); _restTimer.Stop(); }
     }
 
@@ -96,6 +102,9 @@ internal sealed partial class BarWindow
         _hoverTimer.Stop();
         _panel?.Hide();
         _drop.X = p.X; _drop.Y = p.Y; _drop.Vx = _drop.Vy = 0; _pointer = p; _on = HomeScreen();
+        // The detaching pointer may already be across a seam; keep This screen anchored to the original home.
+        if (_settings.StayOnScreen)
+            (_drop.X, _drop.Y) = DropPhysics.ClampInto(_drop.X, _drop.Y, SkiaPainter.DropRadius(DropScale(_on)), Bx(_on.Work));
         StartDropTimer();
         RenderDrop();
         UpdateFullscreen();
@@ -196,6 +205,7 @@ internal sealed partial class BarWindow
         }
         _placed = default;
         _t = 0; _v = 4f; _target = 0; Kick();
+        ApplyAlwaysOpen();
         Render(); UpdateFullscreen();
     }
 
@@ -204,7 +214,8 @@ internal sealed partial class BarWindow
     {
         if (!_float) return;
         _dropTimer?.Stop();
-        _float = false; _held = false; _splash = -1; _t = 0; _v = 4f; _target = 0; _placed = default; Kick(); UpdateFullscreen();
+        _float = false; _held = false; _splash = -1; _t = 0; _v = 4f; _target = 0; _placed = default; Kick();
+        ApplyAlwaysOpen(); UpdateFullscreen();
     }
 
     /// A resting drop must stay reachable: after a screen change it is moved back inside the work area of the nearest monitor.

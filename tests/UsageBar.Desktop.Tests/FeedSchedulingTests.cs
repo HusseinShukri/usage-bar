@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using UsageBar.Core;
 using Xunit;
@@ -14,6 +15,41 @@ public sealed class FeedSchedulingCollection { }
 [Collection("feed scheduling")]
 public sealed class FeedSchedulingTests
 {
+    [AvaloniaFact]
+    public void An_opted_out_startup_is_waiting_not_permanently_loading()
+    {
+        using var h = new Harness();
+        var next = h.Get<long>("_nextCodex");
+        h.Read(manual: false);
+        var codex = Assert.Single(h.Get<IReadOnlyList<ProviderUsage>>("_usage"), u => u.Id == "codex");
+        Assert.Equal(ProviderStatus.Waiting, codex.Status);
+        Assert.Null(h.Get<CancellationTokenSource?>("_codexRun"));
+        Assert.Null(h.Get<DispatcherTimer?>("_codexDue"));
+        Assert.Equal(next, h.Get<long>("_nextCodex"));
+    }
+
+    [AvaloniaFact]
+    public void Automatic_opt_out_does_not_erase_a_successful_manual_reading()
+    {
+        using var h = new Harness();
+        var reading = new ProviderUsage("codex", "Codex", [new("5h", 37, h.Time.GetUtcNow().AddHours(2))], ProviderStatus.Ok, h.Time.GetUtcNow());
+        h.Set("_usage", new[] { reading });
+        h.Read(manual: false);
+        Assert.Same(reading, Assert.Single(h.Get<IReadOnlyList<ProviderUsage>>("_usage")));
+        Assert.Null(h.Get<CancellationTokenSource?>("_codexRun"));
+    }
+
+    [AvaloniaFact]
+    public void Opting_out_during_an_active_manual_run_does_not_replace_its_placeholder()
+    {
+        using var h = new Harness();
+        var run = new CancellationTokenSource();
+        h.Set("_codexRun", run);
+        h.Read(manual: false);
+        Assert.Equal(ProviderStatus.Loading, Assert.Single(h.Get<IReadOnlyList<ProviderUsage>>("_usage"), u => u.Id == "codex").Status);
+        Assert.Same(run, h.Get<CancellationTokenSource?>("_codexRun"));
+    }
+
     [AvaloniaFact]
     public void A_deferred_automatic_read_rechecks_opt_in_when_the_timer_fires()
     {
@@ -325,6 +361,27 @@ public sealed class FeedSchedulingTests
         Assert.False(h.Get<bool>("_claudeBusy"));
     }
 
+    [AvaloniaFact]
+    public void The_Claude_setup_is_offered_only_when_there_is_a_program_path_worth_recording()
+    {
+        using var h = new Harness();
+        h.Set("_programPath", (Func<string?>)(() => "/Users/u/Applications/UsageBar.app/Contents/MacOS/UsageBar"));
+        Assert.True(h.MenuEnabled("Copy Claude status-line setup"));
+        h.Set("_programPath", (Func<string?>)(() => null));
+        Assert.False(h.MenuEnabled("Copy Claude status-line setup"));
+    }
+
+    [AvaloniaFact]
+    public async Task The_copied_Claude_setup_names_the_program_path_worth_recording()
+    {
+        using var h = new Harness();
+        const string installed = "/Users/u/Applications/UsageBar.app/Contents/MacOS/UsageBar";
+        h.Set("_programPath", (Func<string?>)(() => installed));
+        h.Call("CopyClaudeSetup");
+        var copied = await h.Window.Clipboard!.TryGetTextAsync();
+        Assert.Equal(ClaudeSetup.StatusLine(installed, AppPaths.Dir), copied);
+    }
+
     private sealed class ManualTime : TimeProvider
     {
         private DateTimeOffset _now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
@@ -386,6 +443,14 @@ public sealed class FeedSchedulingTests
         internal T Get<T>(string name) => (T)typeof(BarWindow).GetField(name, Private)!.GetValue(Window)!;
         internal void Set(string name, object? value) => typeof(BarWindow).GetField(name, Private)!.SetValue(Window, value);
         internal void Call(string name, params object?[] args) => typeof(BarWindow).GetMethod(name, Private)!.Invoke(Window, args);
+
+        /// Whether the bar's right-click menu offers this entry (false when it is greyed out).
+        internal bool MenuEnabled(string header)
+        {
+            var entries = (System.Collections.IEnumerable)typeof(BarWindow).GetMethod("MenuEntries", Private)!.Invoke(Window, [false])!;
+            var entry = entries.Cast<object>().Single(e => (string)e.GetType().GetProperty("Header")!.GetValue(e)! == header);
+            return (bool)entry.GetType().GetProperty("Enabled")!.GetValue(entry)!;
+        }
 
         public void Dispose()
         {

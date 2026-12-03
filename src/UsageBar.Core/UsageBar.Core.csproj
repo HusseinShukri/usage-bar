@@ -4,4 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>UsageBar.Core</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="UsageBar.Core.Tests" />
+  </ItemGroup>
 </Project>

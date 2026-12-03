@@ -35,9 +35,19 @@ jobs:
       - name: Check the SHA256 of each file
         shell: pwsh
         run: |
-          foreach ($sum in Get-ChildItem dl -Filter *.sha256) {
-            $want, $name = (Get-Content $sum.FullName -Raw).Trim() -split '\s+', 2
-            $have = (Get-FileHash (Join-Path dl $name) -Algorithm SHA256).Hash
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG.TrimStart('v')
+          $files = @(Get-ChildItem -LiteralPath dl -File)
+          foreach ($name in "UsageBar-$version-win-x64.zip", "UsageBar-$version-win-x64.msi") {
+            $assets = @($files | Where-Object Name -eq $name)
+            $sums = @($files | Where-Object Name -eq "$name.sha256")
+            if ($assets.Count -ne 1) { throw "Expected exactly one required release asset: $name" }
+            if ($sums.Count -ne 1) { throw "Expected exactly one checksum sidecar: $name.sha256" }
+          }
+          foreach ($sum in $files | Where-Object Name -like '*.sha256') {
+            $want, $name = (Get-Content -LiteralPath $sum.FullName -Raw).Trim() -split '\s+', 2
+            if ($want -notmatch '^[0-9a-fA-F]{64}$' -or $sum.Name -cne "$name.sha256") { throw "Invalid checksum sidecar: $($sum.Name)" }
+            $have = (Get-FileHash -LiteralPath (Join-Path dl $name) -Algorithm SHA256).Hash
             if ($have -ne $want) { throw "${name}: SHA256 is $have, the release says $want" }
             "$name ok"
           }
@@ -50,7 +60,8 @@ jobs:
           $env:DOTNET_ROOT = 'C:\nowhere'; $env:DOTNET_ROOT_X64 = 'C:\nowhere'
           if (Get-Command dotnet -ErrorAction SilentlyContinue) { throw 'dotnet is still on the PATH' }
           if ((Test-Path "$HOME\.claude\.credentials.json") -or (Test-Path "$HOME\.codex\auth.json")) { throw 'this machine has a login; the test expects none' }
-          Expand-Archive (Get-ChildItem dl -Filter *.zip).FullName -DestinationPath app
+          $version = $env:TAG.TrimStart('v')
+          Expand-Archive -LiteralPath (Join-Path dl "UsageBar-$version-win-x64.zip") -DestinationPath app
           $exe = (Resolve-Path app\UsageBar.exe).Path
           New-Item -ItemType Directory -Force shots, data | Out-Null
           foreach ($variant in 'limits', 'toplimits', 'panel', 'customize') {
@@ -110,7 +121,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = (Get-ChildItem dl -Filter *.msi).FullName
+          $version = $env:TAG.TrimStart('v')
+          $msi = (Resolve-Path -LiteralPath (Join-Path dl "UsageBar-$version-win-x64.msi")).Path
           $dir = "$env:LOCALAPPDATA\Programs\UsageBar"; $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Usage Bar.lnk"
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           # what Windows lists under Installed apps for an MSI installed for one user: the Windows Installer's own record of it
@@ -147,6 +159,11 @@ jobs:
           $running = (Get-Item $bar.Path).VersionInfo.ProductVersion -replace '\+.*', ''
           if ($running -ne $want) { throw "the running bar is version $running, expected $want" }
           "the bar is running from $($bar.Path), version $running, on $env:PROCESSOR_ARCHITECTURE"
+          # Check bytes as well as the installed version: both packages promise the same executable.
+          $portableHash = (Get-FileHash -LiteralPath app\UsageBar.exe -Algorithm SHA256).Hash
+          $installedHash = (Get-FileHash -LiteralPath "$dir\UsageBar.exe" -Algorithm SHA256).Hash
+          if ($portableHash -ne $installedHash) { throw 'ZIP and MSI executables differ' }
+          "ZIP and MSI executable SHA256 match: $installedHash"
           if (Test-Path "$env:LOCALAPPDATA\UsageBar\crash.log") { Get-Content "$env:LOCALAPPDATA\UsageBar\crash.log"; throw 'the installed app wrote a crash log' }
           # as if "Start at login" had been switched on
           if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null }

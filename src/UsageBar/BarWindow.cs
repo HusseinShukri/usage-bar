@@ -332,7 +332,16 @@ internal sealed partial class BarWindow
             case Native.WM_LBUTTONDOWN: OnLeftDown(lparam); return 0;
             case Native.WM_LBUTTONUP: OnLeftUp(lparam); return 0;
             case Native.WM_LBUTTONDBLCLK: if (ActionAt(lparam) == Painter.BarAction.None) StartRefresh(); return 0;
-            case Native.WM_CAPTURECHANGED: _actionDown = Painter.BarAction.None; break;
+            case Native.WM_CAPTURECHANGED:
+                _actionDown = Painter.BarAction.None; _pressed = false;
+                if (_dragging) { _dragging = false; Render(); }
+                if (_held)
+                {
+                    // Capture was taken elsewhere: leave a resting drop, not a throw or a click-to-dock.
+                    _held = false; _dropMoved = false; _drop.Vx = _drop.Vy = 0;
+                    Native.KillTimer(_hwnd, TimerDrop); RenderDrop();
+                }
+                return 0;
             case Native.WM_RBUTTONUP: OpenPanel(fromTray: false); return 0;
             case Native.WM_TIMER: OnTimer(wparam); return 0;
             case Native.WM_SHOWWINDOW when wparam == 0 && ShouldBeShown(): Native.PostMessageW(hwnd, MsgReshow, 0, 0); break;   // hidden by Show Desktop or similar
@@ -384,9 +393,9 @@ internal sealed partial class BarWindow
             }
             return;
         }
+        var pressed = _pressed; _pressed = false;   // clear before ReleaseCapture's synchronous notification
         EndDrag();
-        if (!_pressed) return;
-        _pressed = false;
+        if (!pressed) return;
         var up = ScreenPoint(lparam);
         // A press that barely moved is a click: in slim + click mode it flips between the gauges and the details.
         if (ClickMode && _t > 0.2f && Math.Abs(up.X - _downAt.X) < 5 && Math.Abs(up.Y - _downAt.Y) < 5) { _detail = !_detail; SetTarget(OpenTarget); }
@@ -450,7 +459,7 @@ internal sealed partial class BarWindow
     private bool ClickMode => _settings.SlimIdle && _settings.DetailsOnClick;
     private float PeekFor => ClickMode ? PeekT : 1f;
     /// Where the bar goes when it is open: everything, or in slim + click mode the gauges until the user clicks.
-    private float OpenTarget => ClickMode && !_detail ? PeekT : 1f;
+    private float OpenTarget => _settings.AlwaysOpen ? 1f : ClickMode && !_detail ? PeekT : 1f;
 
     /// Starts the spring timer even when the goal did not change (after the position was set by hand).
     private void Kick() { _lastTick = _clock.ElapsedTicks; Native.SetTimer(_hwnd, TimerSpring, 15, 0); }
@@ -933,7 +942,7 @@ internal sealed partial class BarWindow
             _settings.TopFraction = DockGeometry.AlongFor(side, (int)Math.Round(side.IsVertical() ? _drop.Y : _drop.X), Bx(work), Painter.Canvas(m, 1f, LookFor(side)).Full);
             Save();
         }
-        _t = 0; _v = 4f; _target = 0; Kick();
+        _t = 0; _v = 4f; _target = _settings.AlwaysOpen ? 1f : 0f; Kick();
         Render();
     }
 
@@ -942,8 +951,9 @@ internal sealed partial class BarWindow
     {
         if (!_float) return;
         Native.KillTimer(_hwnd, TimerDrop);
-        if (_held) Native.ReleaseCapture();
-        _float = false; _held = false; _splash = -1; _t = 0; _v = 4f; _target = 0; Kick();
+        var held = _held; _held = false;   // clear before ReleaseCapture's synchronous notification
+        if (held) Native.ReleaseCapture();
+        _float = false; _splash = -1; _t = 0; _v = 4f; _target = _settings.AlwaysOpen ? 1f : 0f; Kick();
     }
 
     /// A resting drop must stay reachable: after a screen or taskbar change it is moved back inside the work area.
