@@ -1,14 +1,22 @@
 # Usage Bar
 
+**Your AI limits, with a little bounce.**
+
+Usage Bar keeps your Claude Code and Codex CLI gauges on the edge of your Windows screen. Hover to see what's left and when each limit resets. Move your pointer back to your editor and the bar tucks itself away.
+
+[Windows 11 x64 downloads](https://github.com/HusseinShukri/usage-bar/releases/latest) · [Install and first-run notes](#get-it) · [What it reads](#what-it-reads-and-what-it-never-does)
+
 [![Latest release](https://img.shields.io/github/v/release/HusseinShukri/usage-bar)](https://github.com/HusseinShukri/usage-bar/releases/latest)
 [![Release check](https://github.com/HusseinShukri/usage-bar/actions/workflows/release-check.yml/badge.svg)](https://github.com/HusseinShukri/usage-bar/actions/workflows/release-check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A small liquid bar on the edge of your Windows screen that shows how much of your **Claude** and **Codex** usage is left, so you see a limit coming before you hit it.
+![Hovering opens the gauges and reset times; moving away folds the bar back into the screen edge](docs/images/usage-bar.gif)
 
-![Usage Bar opening and closing on the right edge of the screen](docs/images/usage-bar.gif)
+Slide the bar along the edge until it's right where you want it. To give it a new home, pull it loose. Now you've got a drop of liquid under your pointer. Flick it at another free edge and it splashes into place. Try a bank shot off the taskbar on the way.
 
-It reads usage from the logins already on your PC. Hover to see enabled limits and their reset times; move away and the bar drains back into the edge.
+![A liquid drop bounces off the Windows taskbar and splashes into a bar on the top edge](docs/images/throw.gif)
+
+Small bar, small appetite: one native executable, about 7 MB on disk. In our [Windows idle test](#resource-use) it used about 1 MB of resident RAM before the first hover (about 5 MB of private commit), with almost no CPU use. Opening the bar or Settings takes more.
 
 > **Status: early release for Windows.** The installer and portable executable are unsigned. Usage Bar is independent of Anthropic and OpenAI. It reads usage from undocumented endpoints that may change.
 
@@ -18,17 +26,14 @@ It reads usage from the logins already on your PC. Hover to see enabled limits a
 
 - **Up to three rings per provider.** Each ring shows a 5-hour, weekly or other limit reported by the service. A ring turns red below 15% remaining. Open the bar to see any other enabled limits.
 - **Reset times and a forecast.** The open view shows when each limit resets and warns when you are on course to run out first.
-- **Docks on any edge, and it is fun to move.** Pull the bar off its edge and it becomes a drop of liquid under your pointer. Throw it: it flies, bounces off the taskbar edge, and splashes into the left, right or top edge, where it turns back into the bar. A gentle toss just bounces; a click on a resting drop sends it to the nearest edge.
+- **Park it where you like.** Give the drop a gentle toss to watch it bounce. If you leave it resting on the desktop, click it and it heads for the nearest free edge.
 
-  ![The bar pulled off as a drop, thrown, bouncing off the taskbar edge and splashing into the top edge](docs/images/throw.gif)
-
-  ![The bar as a strip on the top edge](docs/images/top-strip.png)
+  ![The bar docked as a horizontal strip along the top of the screen](docs/images/top-strip.png)
 
 - **Stays out of the way.** Pick how it rests from four pictures: always open, gauges, a slim sliver, or a sliver that opens on click. It can hide while a fullscreen app is in front.
 - **Customize by dragging.** One settings window with a live preview on top and two tabs, Look and Behavior, where every choice is a picture tile. In the preview you drag the bar to another screen edge, pull the dot on its inner edge to resize it, drag the text around its gauge, drag a gauge to reorder providers, click a ring to pick its colour, and add or remove a provider right on the picture.
 - **Colour-blind safe palette** (Okabe-Ito) with a broken ring and a `!` as non-colour cues, and a mono mode.
 - **An outline in your colour.** A thin line runs round the bar, red at first. On the Look tab you turn it off or pick one of nine colours.
-- **Light on the machine.** One 7 MB native exe. About 1 MB in use and 5 MB owned at idle, with almost no CPU while idle (measured, see [Resource use](#resource-use)).
 
 ![The settings window on its two tabs, Look and Behavior, with the live preview on top](docs/images/customize.png)
 
@@ -43,7 +48,9 @@ From the [Releases](https://github.com/HusseinShukri/usage-bar/releases) page ta
 
 Both hold the same single native exe: no .NET needed. Each has a `.sha256` file next to it. Windows shows a SmartScreen warning the first time ("More info", then "Run anyway"), because the files are not signed.
 
-You need 64-bit Windows 11 and Claude Code and/or the Codex CLI signed in on the same PC. With neither signed in the bar still starts, shows empty gauges, and says "Not signed in" with the command to run when you open it. To try it without any login, run `UsageBar.exe --demo`.
+For live usage, sign in to Claude Code, the Codex CLI, or both on the same Windows 11 x64 PC. To try the bar with sample data instead, run `UsageBar.exe --demo`.
+
+**First launch in v0.2.2:** If there are no saved settings yet, the bar can open without its provider gauges, even when you're signed in. A blank bar does not mean you've run out of usage.
 
 Right-click the bar or the tray icon for settings; a left click on the tray icon hides or shows the bar. "Start at login" is on the Behavior tab. To remove it, uninstall "Usage Bar" under Installed apps (or delete the unzipped exe). Your settings in `%LOCALAPPDATA%\UsageBar` are kept; delete that folder too if you want them gone.
 
@@ -84,7 +91,7 @@ Unexpected errors are written to `%LOCALAPPDATA%\UsageBar\crash.log` with the ti
 
 Measured on the native release build with a fixed scripted run on a separate Windows desktop (open and close the bar three times, open the settings window, use both tabs, close everything), four runs, with the settings preview at its tallest:
 
-| State | Memory in use | Memory owned | CPU |
+| State | Working set (resident RAM) | Private commit | CPU |
 |---|---|---|---|
 | Idle | 1 MB | 5 MB | almost none |
 | After opening and closing three times | about 8 MB | about 7.5 MB | 115 to 240 ms per open and close |
