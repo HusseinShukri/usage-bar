@@ -2,9 +2,11 @@
 
 **Your AI limits, with a little bounce.**
 
-Usage Bar keeps your Claude Code and Codex CLI gauges on the edge of your Windows screen. Hover to see what's left and when each limit resets. Move your pointer back to your editor and the bar tucks itself away.
+Usage Bar keeps your Claude Code and Codex CLI gauges on the edge of your screen. Hover to see what's left and when each limit resets. Move your pointer back to your editor and the bar tucks itself away.
 
-[Windows 11 x64 downloads](https://github.com/HusseinShukri/usage-bar/releases/latest) · [Install and first-run notes](#get-it) · [What it reads](#what-it-reads-and-what-it-never-does)
+[Download for Windows 11 x64](https://github.com/HusseinShukri/usage-bar/releases/latest). The [macOS and Linux builds](https://github.com/HusseinShukri/usage-bar/tree/feature/linux-macos) are in testing and aren't on the Releases page yet.
+
+[Install and first-run notes](#get-it) · [What it reads](#what-it-reads-and-what-it-never-does)
 
 [![Latest release](https://img.shields.io/github/v/release/HusseinShukri/usage-bar)](https://github.com/HusseinShukri/usage-bar/releases/latest)
 [![Release check](https://github.com/HusseinShukri/usage-bar/actions/workflows/release-check.yml/badge.svg)](https://github.com/HusseinShukri/usage-bar/actions/workflows/release-check.yml)
@@ -16,9 +18,9 @@ Slide the bar along the edge until it's right where you want it. To give it a ne
 
 ![A liquid drop bounces off the Windows taskbar and splashes into a bar on the top edge](docs/images/throw.gif)
 
-Small bar, small appetite: one native executable, about 7 MB on disk. In our [Windows idle test](#resource-use) it used about 1 MB of resident RAM before the first hover (about 5 MB of private commit), with almost no CPU use. Opening the bar or Settings takes more.
+Small bar, small appetite: the Windows app is one native executable, about 7 MB on disk. In our [Windows idle test](#resource-use) it used about 1 MB of resident RAM before the first hover (about 5 MB of private commit), with almost no CPU use. Opening the bar or Settings takes more.
 
-> **Status: early release for Windows.** The installer and portable executable are unsigned. Usage Bar is independent of Anthropic and OpenAI. It reads usage from undocumented endpoints that may change.
+> **Status: early release for Windows.** The installer and portable executable are unsigned. Usage Bar is independent of Anthropic and OpenAI. The Windows release reads usage from undocumented endpoints that may change.
 
 ## What you get
 
@@ -39,7 +41,9 @@ Small bar, small appetite: one native executable, about 7 MB on disk. In our [Wi
 
 ## Get it
 
-From the [Releases](https://github.com/HusseinShukri/usage-bar/releases) page take one of:
+For macOS and Linux, see the [setup and testing guide](https://github.com/HusseinShukri/usage-bar/blob/feature/linux-macos/packaging/unix/UNIX-SETUP.md). It covers Apple silicon and Intel Macs, and x64 and ARM64 Linux desktops. Testing on those systems is still pending.
+
+For Windows 11 x64, choose a [release download](https://github.com/HusseinShukri/usage-bar/releases):
 
 | File | What it does |
 |---|---|
@@ -65,7 +69,7 @@ tools/publish.ps1    # the release zip and installer, self-tested, in dist\
 
 ## What it reads, and what it never does
 
-Usage Bar is read-only. It is worth knowing exactly what it touches:
+The Windows release is read-only. Here are the files and services it reads:
 
 | It reads | Why |
 |---|---|
@@ -104,7 +108,7 @@ Every change to drawing, timers or windows is measured before and after.
 
 ## How it is built
 
-- C# on .NET 10, compiled to native code (NativeAOT), plain Win32 with a layered window and GDI+. No UI framework, which is what keeps it small.
+- The Windows app uses C# on .NET 10, compiled to native code (NativeAOT), with a plain Win32 layered window and GDI+. No UI framework, which is what keeps it small.
 - `src/UsageBar.Core` holds everything that can be tested without a window: parsing, limit detection, layout maths, docking and the drop physics. `tests/` has 204 unit tests for it (`dotnet test`).
 - `src/UsageBar` is the window, the painter and the settings window.
 - Looks are checked from offscreen renders (`--snapshot`, `--record`, `--record-throw`) and behaviour on a separate Windows desktop, so tests never touch the real mouse or keyboard.
